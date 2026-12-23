@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -193,7 +194,14 @@ fun SecurityInfoScreen(
                 icon = Icons.Default.Shield,
                 title = "Ende-zu-Ende-Verschlüsselung",
                 subtitle = "Signal-Protokoll, neuer Schlüssel je Nachricht",
-                description = "Jede Nachricht wird auf deinem Gerät mit einem eigenen Schlüssel verschlüsselt, der danach gelöscht wird. Dafür nutzt AeroxChat die Bibliothek libsignal (AGPL-3.0). Der Schlüsselaustausch ist zusätzlich gegen künftige Quantencomputer geschützt (ML-KEM). Der Server sieht nur verschlüsselte Daten, aber weiterhin, wer wann wem schreibt. Größen sieht er nur noch in groben Stufen, ob es Text, ein Bild oder eine Sprachnachricht ist, steht nicht mehr lesbar dabei. Das neue Verfahren beginnt von selbst, sobald ihr beide mindestens Version 2.0.0 habt und euch geschrieben habt. Die Unterschrift mit deiner Aerox-Identität schützt den Schlüsselaustausch."
+                description = "Jede Nachricht wird auf deinem Gerät mit einem eigenen Schlüssel verschlüsselt, der danach gelöscht wird. Dafür nutzt AeroxChat die Bibliothek libsignal (AGPL-3.0). Der Schlüsselaustausch ist zusätzlich gegen künftige Quantencomputer geschützt (ML-KEM). Der Server sieht nur verschlüsselte Daten. Größen sieht er nur noch in groben Stufen, ob es Text, ein Bild oder eine Sprachnachricht ist, steht nicht mehr lesbar dabei. Das neue Verfahren beginnt von selbst, sobald ihr beide mindestens Version 2.0.0 habt und euch geschrieben habt. Die Unterschrift mit deiner Aerox-Identität schützt den Schlüsselaustausch."
+            )
+
+            SecurityFeatureCard(
+                icon = Icons.Default.VisibilityOff,
+                title = "Verborgener Absender",
+                subtitle = "Nachrichten ohne lesbare Absenderangabe",
+                description = "Sobald ihr beide mindestens Version 2.1.0 habt, steht dein Absender nur noch verschlüsselt in jeder Nachricht. Statt dich anzumelden, zeigt deine App dem Server einen Zustellausweis deines Kontakts. Den haben alle seine Kontakte, der Server kann daran also nicht ablesen, wer schreibt. Entfernst du jemanden, bekommen alle anderen einen neuen Ausweis und der alte wird gesperrt. Das beginnt kurz nach der ersten Nachricht von selbst."
             )
 
             SecurityFeatureCard(
@@ -237,14 +245,14 @@ fun SecurityInfoScreen(
                 icon = Icons.Default.Speed,
                 title = "Angaben zum Server",
                 subtitle = "Vom Betreiber, in der App nicht prüfbar",
-                description = "Der Betreiber gibt an, dass der Server keine Nachrichten dauerhaft speichert und keine IP-Adressen protokolliert. Die App kann das nicht überprüfen. Dem Server sind Absender, Empfänger und Zeitpunkt jeder Nachricht bekannt."
+                description = "Der Betreiber gibt an, dass der Server keine Nachrichten dauerhaft speichert und keine IP-Adressen protokolliert. Die App kann das nicht überprüfen. Dem Server sind Empfänger, Zeitpunkt und ungefähre Größe jeder Nachricht bekannt, bei Kontakten mit älteren Versionen auch der Absender. Wer wen als Kontakt hinzufügt, sieht er ebenfalls. Außerdem sieht er technisch die IP-Adresse jeder Verbindung. Ein manipulierter Server könnte daran oft erraten, wer eine Nachricht geschickt hat."
             )
 
 
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = "AeroxChat v2.0.0 • devteck.de",
+                text = "AeroxChat v2.1.0 • devteck.de",
                 fontSize = 12.sp,
                 color = AppTextMuted,
                 fontFamily = FontFamily.Monospace,

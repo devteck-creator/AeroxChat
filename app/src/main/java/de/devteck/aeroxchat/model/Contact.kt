@@ -36,5 +36,16 @@ data class Contact(
     /** Die App des Kontakts kann AX5 (Schlüssel je Nachricht, siehe Ratchet). */
     val readsV5: Boolean = false,
     /** Mit diesem Kontakt lief AX5 schon: nie mehr auf ein älteres Format zurückfallen. */
-    val ratchet: Boolean = false
+    val ratchet: Boolean = false,
+    /** Der Kontakt hat schon einen Zustellausweis geschickt: nie mehr mit offener Absenderangabe senden (siehe Passes). */
+    val sealedSender: Boolean = false,
+    /** Zustellausweis des Kontakts. passId 0: gerade keiner, ein neuer ist angefragt. */
+    val passId: Long = 0L,
+    val passSig: String = "",
+    val passKeyBase64: String = "",
+    val passSecretBase64: String = "",
+    /** Welchen eigenen Ausweis der Kontakt zuletzt bekommen und bestätigt hat. */
+    val passSentId: Long = 0L,
+    val passSentAt: Long = 0L,
+    val passAckedId: Long = 0L
 )

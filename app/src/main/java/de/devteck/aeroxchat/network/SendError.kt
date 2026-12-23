@@ -11,12 +11,16 @@ enum class SendError {
     /** 503 "server_full": Der Server hat keinen Platz mehr. Später erneut versuchen. */
     SERVER_FULL,
 
+    /** 403 "pass_rejected": Der Zustellausweis des Empfängers gilt nicht mehr. Erst einen neuen holen. */
+    PASS_REJECTED,
+
     /** Kein Netz, Zeitüberschreitung oder ein anderer Fehler. */
     OTHER;
 
     companion object {
         fun fromHttp(code: Int, body: String): SendError = when {
             code == 413 -> TOO_LARGE
+            code == 403 && body.contains("pass_rejected") -> PASS_REJECTED
             code == 429 && body.contains("queue_full") -> QUEUE_FULL
             code == 503 && body.contains("server_full") -> SERVER_FULL
             else -> OTHER

@@ -10,7 +10,9 @@ import kotlin.math.min
 class TrivorWebSocketClient(
     private val trivorId: String,
     private val onMessageReceived: (EncryptedMessageEnvelope) -> Unit,
-    private val onConnected: () -> Unit = {}
+    private val onConnected: () -> Unit = {},
+    /** Ältester noch gültiger Zustellausweis, 0 = keine Einschränkung. */
+    private val passMin: () -> Long = { 0L }
 ) {
     @Volatile
     var isConnected: Boolean = false
@@ -51,7 +53,7 @@ class TrivorWebSocketClient(
     }
 
     private suspend fun connect() = suspendCancellableCoroutine { continuation ->
-        val wsUrl = "wss://trivor.devteck.de/ws/$trivorId"
+        val wsUrl = "wss://trivor.devteck.de/ws/$trivorId" + passMin().let { if (it > 0L) "?passMin=$it" else "" }
         val request = Request.Builder()
             .url(wsUrl)
             .header("User-Agent", "AeroxChat-Android/1.2")
@@ -74,7 +76,7 @@ class TrivorWebSocketClient(
                     val timestamp = obj.optLong("timestamp", System.currentTimeMillis())
                     val durationMs = obj.optLong("durationMs", 0L)
 
-                    if (senderId.isNotBlank() && encryptedData.isNotBlank()) {
+                    if (encryptedData.isNotBlank() && (senderId.isNotBlank() || de.devteck.aeroxchat.crypto.SealedEnvelope.isSealed(encryptedData))) {
                         val envelope = EncryptedMessageEnvelope(
                             messageId = obj.optString("messageId", ""),
                             senderId = senderId,

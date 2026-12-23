@@ -14,6 +14,9 @@ Die Aerox ID ist `AER-` + die ersten 6 Byte von `SHA-256(öffentlicher Schlüsse
 Dreiergruppen zu je 4 Zeichen, Großbuchstaben (`AER-8A2F-9C31-4B70`). Der Client schickt den öffentlichen Schlüssel
 mit. Der Server prüft: (1) Hash des Schlüssels passt zur ID, (2) Signatur passt zum Schlüssel.
 
+**Ausnahme ab 2.1.0:** `POST /deliver` nimmt Nachrichten ohne Anmeldung an, dafür mit dem Zustellausweis des Empfängers
+(siehe `sealed-sender.md`).
+
 ## Header (jede Anfrage, auch WebSocket-Handshake)
 
 | Header | Inhalt |

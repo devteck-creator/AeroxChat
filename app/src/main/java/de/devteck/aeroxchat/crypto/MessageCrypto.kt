@@ -150,7 +150,7 @@ object MessageCrypto {
     private const val VERSION_V4: Byte = 4
     private const val HEAD_V3 = 1 + 8 + EPH_LEN + IV_LEN + 8 + EPH_LEN
 
-    fun isSealed(payload: String): Boolean = payload.startsWith(PREFIX) || isRotating(payload) || payload.startsWith(Ratchet.PREFIX)
+    fun isSealed(payload: String): Boolean = payload.startsWith(PREFIX) || isRotating(payload) || payload.startsWith(Ratchet.PREFIX) || payload.startsWith(SealedEnvelope.PREFIX)
 
     /** AX3 oder AX4: an einen rotierenden Schlüssel verschlüsselt. */
     fun isRotating(payload: String): Boolean = payload.startsWith(PREFIX_V3) || payload.startsWith(PREFIX_V4)
@@ -305,17 +305,17 @@ object MessageCrypto {
         return okm
     }
 
-    private fun hmac(key: ByteArray, data: ByteArray): ByteArray =
+    internal fun hmac(key: ByteArray, data: ByteArray): ByteArray =
         Mac.getInstance("HmacSHA256").run { init(SecretKeySpec(key, "HmacSHA256")); doFinal(data) }
 
-    private fun encodePoint(pub: PublicKey): ByteArray {
+    internal fun encodePoint(pub: PublicKey): ByteArray {
         val point = (pub as java.security.interfaces.ECPublicKey).w
         val x = unsigned32(point.affineX)
         val y = unsigned32(point.affineY)
         return byteArrayOf(4) + x + y
     }
 
-    private fun decodePoint(bytes: ByteArray): PublicKey {
+    internal fun decodePoint(bytes: ByteArray): PublicKey {
         if (bytes.size != EPH_LEN || bytes[0] != 4.toByte()) throw IllegalArgumentException("Punkt ungültig")
         val params = (generateEncryptionKeyPair().public as java.security.interfaces.ECPublicKey).params
         val x = java.math.BigInteger(1, bytes.copyOfRange(1, 33))

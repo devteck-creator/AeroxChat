@@ -46,17 +46,37 @@ object Outbox {
         val nextAttemptAt: Long
     )
 
+    private fun write(o: JSONObject, env: EncryptedMessageEnvelope) {
+        o.put("messageId", env.messageId)
+        o.put("senderId", env.senderId)
+        o.put("recipientId", env.recipientId)
+        o.put("payload", env.encryptedPayloadBase64)
+        o.put("msgType", env.msgType)
+        o.put("durationMs", env.durationMs)
+        o.put("timestamp", env.timestamp)
+        o.put("pass", env.pass)
+        env.unwrapped?.let { inner -> o.put("unwrapped", JSONObject().also { write(it, inner) }) }
+    }
+
+    private fun read(o: JSONObject): EncryptedMessageEnvelope = EncryptedMessageEnvelope(
+        messageId = o.optString("messageId", ""),
+        senderId = o.optString("senderId", ""),
+        recipientId = o.optString("recipientId", ""),
+        encryptedPayloadBase64 = o.optString("payload", ""),
+        ivBase64 = "MOCK_IV",
+        signatureBase64 = "MOCK_SIGNATURE",
+        timestamp = o.optLong("timestamp", System.currentTimeMillis()),
+        msgType = o.optString("msgType", "text"),
+        durationMs = o.optLong("durationMs", 0L),
+        pass = o.optString("pass", ""),
+        unwrapped = o.optJSONObject("unwrapped")?.let { read(it) }
+    )
+
     fun toJson(entries: List<Entry>): String {
         val arr = JSONArray()
         entries.forEach { e ->
             arr.put(JSONObject().apply {
-                put("messageId", e.envelope.messageId)
-                put("senderId", e.envelope.senderId)
-                put("recipientId", e.envelope.recipientId)
-                put("payload", e.envelope.encryptedPayloadBase64)
-                put("msgType", e.envelope.msgType)
-                put("durationMs", e.envelope.durationMs)
-                put("timestamp", e.envelope.timestamp)
+                write(this, e.envelope)
                 put("contactId", e.contactId ?: "")
                 put("trackedId", e.messageId ?: "")
                 put("createdAt", e.createdAt)
@@ -72,17 +92,7 @@ object Outbox {
         return (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
             Entry(
-                envelope = EncryptedMessageEnvelope(
-                    messageId = o.optString("messageId", ""),
-                    senderId = o.optString("senderId", ""),
-                    recipientId = o.optString("recipientId", ""),
-                    encryptedPayloadBase64 = o.optString("payload", ""),
-                    ivBase64 = "MOCK_IV",
-                    signatureBase64 = "MOCK_SIGNATURE",
-                    timestamp = o.optLong("timestamp", System.currentTimeMillis()),
-                    msgType = o.optString("msgType", "text"),
-                    durationMs = o.optLong("durationMs", 0L)
-                ),
+                envelope = read(o),
                 contactId = o.optString("contactId", "").ifBlank { null },
                 messageId = o.optString("trackedId", "").ifBlank { null },
                 createdAt = o.optLong("createdAt", System.currentTimeMillis()),
@@ -216,7 +226,17 @@ object Outbox {
         }
         // Liegt die Nachricht auf dem Gerät, muss sie während der Übertragung nicht doppelt im Speicher bleiben.
         if (meta != null) prepared = null
-        val result = client.sendMessage(wire)
+        var result = client.sendMessage(wire)
+        val rejected = (result.exceptionOrNull() as? SendFailedException)?.error == SendError.PASS_REJECTED
+        if (rejected) {
+            de.devteck.aeroxchat.crypto.Passes.rejected(app, wire.recipientId, wire.pass)
+            envelope.unwrapped?.let { prepared = it }
+            // Fragt nach einem neuen Ausweis. Nur Mitteilungen, die der Neuanfang braucht, gehen sofort angemeldet hinaus.
+            val again = prepared
+            if (again != null && !de.devteck.aeroxchat.crypto.SealedEnvelope.isSealed(again.encryptedPayloadBase64)) {
+                e2ee.wire(app, client, again)?.let { result = client.sendMessage(it) }
+            }
+        }
         if (result.isSuccess) {
             val kind = e2ee.kindOfPlainPayload(envelope.encryptedPayloadBase64)
             if (kind == de.devteck.aeroxchat.crypto.E2ee.Kind.REQUEST || kind == de.devteck.aeroxchat.crypto.E2ee.Kind.CONFIRM) {
@@ -224,7 +244,8 @@ object Outbox {
             }
             return Outcome(null, wire)
         }
-        val keep = if (!tracked) wire else prepared
+        // Mit einem abgelehnten Ausweis ist die fertige Hülle wertlos: später neu verpacken.
+        val keep = if (!tracked && !rejected) wire.copy(unwrapped = wire.unwrapped ?: prepared?.takeIf { wire.pass.isNotEmpty() && it !== wire }) else prepared
             ?: try { meta?.let { Unacked.load(dir, it) } } catch (_: Exception) { null }
             ?: envelope
         if (meta != null) Unacked.remove(dir, meta.recipientId, meta.messageId)
@@ -312,6 +333,7 @@ object Outbox {
             }
             val result = client.sendMessage(wire)
             val error = (result.exceptionOrNull() as? SendFailedException)?.error
+            if (error == SendError.PASS_REJECTED) de.devteck.aeroxchat.crypto.Passes.rejected(app, wire.recipientId, wire.pass)
             if (error == SendError.TOO_LARGE) Unacked.remove(dir, m.recipientId, m.messageId)
             else Unacked.reschedule(dir, m, result.isSuccess)
         }

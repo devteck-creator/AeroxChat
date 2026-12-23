@@ -24,7 +24,16 @@ data class EncryptedMessageEnvelope(
     val signatureBase64: String,
     val timestamp: Long = System.currentTimeMillis(),
     val msgType: String = "text",
-    val durationMs: Long = 0L
+    val durationMs: Long = 0L,
+    /** Ausgehend: Zustellausweis des Empfängers (AX6) oder eine Markierung, siehe Passes. */
+    val pass: String = "",
+    /** Ausgehend bei einer fertigen Hülle (AX6): die Nachricht davor, falls der Server den Ausweis nicht mehr annimmt. */
+    val unwrapped: EncryptedMessageEnvelope? = null,
+    /** Eingehend: kam ohne Absenderangabe an. [senderId] stammt dann aus der Hülle und ist noch nicht bewiesen. */
+    val anonymous: Boolean = false,
+    /** Eingehend bei AX6 mit Inhalt: Kopf der inneren Nachricht. Der Inhalt steht in [encryptedPayloadBase64] ab [bodyAt]. */
+    val sealedHead: String = "",
+    val bodyAt: Int = 0
 )
 
 class SecureNetworkClient(
@@ -89,10 +98,14 @@ class SecureNetworkClient(
      * Relays an E2E encrypted message envelope to the vServer with automatic 3-attempt retry.
      */
     suspend fun sendMessage(envelope: EncryptedMessageEnvelope): Result<Boolean> = withContext(Dispatchers.IO) {
+        val sealed = de.devteck.aeroxchat.crypto.SealedEnvelope.isSealed(envelope.encryptedPayloadBase64)
         var lastException: Exception? = null
         for (attempt in 1..3) {
             try {
-                val fields = JSONObject().apply {
+                val fields = if (sealed) JSONObject().apply {
+                    put("recipientId", envelope.recipientId)
+                    put("messageId", envelope.messageId)
+                }.toString() else JSONObject().apply {
                     put("recipientId", envelope.recipientId)
                     put("senderId", envelope.senderId)
                     put("msgType", envelope.msgType)
@@ -101,13 +114,15 @@ class SecureNetworkClient(
                 }.toString()
 
                 val request = Request.Builder()
-                    .url("$baseUrl/messages")
+                    .url(if (sealed) "$baseUrl/deliver" else "$baseUrl/messages")
                     .post(MessageBody(fields, envelope.encryptedPayloadBase64))
                     .header("Content-Type", "application/json")
                     .header("User-Agent", "AeroxChat-Android/1.2")
+                    .apply { if (sealed) header("X-Aerox-Pass", envelope.pass) }
                     .build()
 
-                okHttpClient.newCall(request).execute().use { response ->
+                // Ohne Absenderangabe nie über die angemeldete Verbindung: Daran wäre der Absender zu erkennen.
+                (if (sealed) AnonymousClient.fresh() else okHttpClient).newCall(request).execute().use { response ->
                     if (response.isSuccessful) {
                         return@withContext Result.success(true)
                     } else {
@@ -134,10 +149,10 @@ class SecureNetworkClient(
     /**
      * Polls pending encrypted messages from the vServer for a specific recipient ID.
      */
-    suspend fun pollMessages(recipientId: String): Result<List<EncryptedMessageEnvelope>> = withContext(Dispatchers.IO) {
+    suspend fun pollMessages(recipientId: String, passMin: Long = 0L): Result<List<EncryptedMessageEnvelope>> = withContext(Dispatchers.IO) {
         try {
             val request = Request.Builder()
-                .url("$baseUrl/messages/poll?recipientId=$recipientId")
+                .url("$baseUrl/messages/poll?recipientId=$recipientId" + if (passMin > 0L) "&passMin=$passMin" else "")
                 .get()
                 .header("Accept", "application/json")
                 .header("User-Agent", "AeroxChat-Android/1.2")

@@ -22,7 +22,8 @@ object E2ee {
     private const val PREKEY_FILE = "trivor_prekeys.json"
     private var lastAnnounceTry = 0L
     private val lastKeyOffer = HashMap<String, Long>()
-    private val lastKeyRequest = HashMap<String, Long>()
+    /** Letzte Anfrage und Zahl der Anfragen ohne Antwort. */
+    private val lastKeyRequest = HashMap<String, Pair<Long, Int>>()
     private val lastNotice = HashMap<String, Long>()
 
     /** Startpaket für AX5 (siehe [Ratchet]). Geht immer im älteren verschlüsselten und unterschriebenen Format hinaus. */
@@ -118,10 +119,26 @@ object E2ee {
         signatureBase64 = ""
     )
 
-    suspend fun sendKeys(context: Context, client: SecureNetworkClient, myId: String, to: String): Boolean = try {
-        client.sendMessage(plainEnvelope(myId, to, keysMessageText(context, myId))).isSuccess
+    /** [openOk]: Darf angemeldet hinaus, wenn der Ausweis des Kontakts fehlt oder nicht mehr gilt. */
+    suspend fun sendKeys(context: Context, client: SecureNetworkClient, myId: String, to: String, openOk: Boolean = true): Boolean = try {
+        deliver(context, client, plainEnvelope(myId, to, keysMessageText(context, myId)), openOk)
     } catch (_: Exception) {
         false
+    }
+
+    /** Sendet eine fertige kleine Mitteilung (Schlüssel, Startpaket), wenn möglich ohne Absenderangabe. */
+    private suspend fun deliver(context: Context, client: SecureNetworkClient, env: EncryptedMessageEnvelope, openOk: Boolean): Boolean {
+        val contact = findContact(context, env.recipientId)
+        if (contact != null && Passes.route(contact) == Passes.Route.SEALED) {
+            val wrapped = Passes.wrap(contact, env, env.encryptedPayloadBase64)
+            val result = client.sendMessage(wrapped)
+            if ((result.exceptionOrNull() as? de.devteck.aeroxchat.network.SendFailedException)?.error != de.devteck.aeroxchat.network.SendError.PASS_REJECTED)
+                return result.isSuccess
+            Passes.rejected(context, env.recipientId, wrapped.pass)
+        }
+        // Lange kein Kontakt: nichts offen senden. Braucht er den Schlüssel wieder, fragt seine App von selbst danach.
+        if (!openOk && Passes.route(findContact(context, env.recipientId)) != Passes.Route.OPEN) return true
+        return client.sendMessage(env).isSuccess
     }
 
     /** Schickt die eigenen Schlüssel ungefragt, höchstens einmal pro Minute und Kontakt. */
@@ -145,16 +162,29 @@ object E2ee {
         var allSent = true
         LocalStorageManager.getContacts(context)
             .filter { !it.isPending && !it.removedByPeer }
-            .forEach { if (!sendKeys(context, client, myId, it.trivorId)) allSent = false }
+            .shuffled()
+            .forEach {
+                // Mit Pausen: Kämen alle auf einmal, wären die Kontakte trotz verborgener Absenderangabe zu erkennen.
+                if (it.sealedSender) kotlinx.coroutines.delay((5_000L..60_000L).random())
+                if (!sendKeys(context, client, myId, it.trivorId, openOk = false)) allSent = false
+            }
         if (allSent) markAnnounced(context, current.id)
     }
 
-    /** Bittet den Kontakt um seine Schlüssel (höchstens einmal pro Minute). */
+    /** Abstand zur nächsten Anfrage: 1, 2, 4 … höchstens 60 Minuten, damit sie nicht das Postfach eines Abwesenden füllen. */
+    internal fun keyRequestGap(unanswered: Int): Long = minOf(60_000L shl unanswered.coerceIn(0, 6), 60 * 60_000L)
+
+    /** Schlüssel oder Ausweis eingetroffen: Die nächste Anfrage darf wieder sofort hinaus. */
+    fun requestAnswered(contactId: String) = synchronized(lastKeyRequest) { lastKeyRequest.remove(RatchetStore.key(contactId)); Unit }
+
+    /** Bittet den Kontakt um seine Schlüssel und seinen Zustellausweis. */
     suspend fun requestKeys(client: SecureNetworkClient, myId: String, to: String) {
         val now = System.currentTimeMillis()
         synchronized(lastKeyRequest) {
-            if (now - (lastKeyRequest[to] ?: 0L) < 60_000L) return
-            lastKeyRequest[to] = now
+            val key = RatchetStore.key(to)
+            val (at, count) = lastKeyRequest[key] ?: (0L to -1)
+            if (count >= 0 && now - at in 0 until keyRequestGap(count)) return
+            lastKeyRequest[key] = now to count + 1
         }
         try {
             client.sendMessage(plainEnvelope(myId, to, "$KEYREQ]"))
@@ -191,7 +221,7 @@ object E2ee {
             val text = "$BUNDLE${Base64.getEncoder().encodeToString(bundle)}]"
             val env = plainEnvelope(myId, contact.trivorId, text).copy(msgType = de.devteck.aeroxchat.util.Delivery.MSG_TYPE)
             val sealed = sealWithPreKey(context, client, env, contact) ?: return
-            if (client.sendMessage(sealed).isSuccess) synchronized(lastBundleSent) { lastBundleSent[id] = now }
+            if (deliver(context, client, sealed, openOk = true)) synchronized(lastBundleSent) { lastBundleSent[id] = now }
         } catch (_: Exception) {
         }
     }
@@ -213,18 +243,33 @@ object E2ee {
     }
 
     /**
-     * Letzter Schritt direkt vor dem Senden: verpackt den Inhaltsschlüssel mit einem neuen Schlüssel der Sitzung.
-     * Umschläge in älteren Formaten bleiben unverändert. null: gerade keine Sitzung, später erneut versuchen.
+     * Letzter Schritt direkt vor dem Senden: verpackt den Inhaltsschlüssel mit einem neuen Schlüssel der Sitzung und steckt
+     * alles in eine Hülle ohne lesbare Absenderangabe, sobald der Kontakt das kann.
+     * null: gerade keine Sitzung oder kein gültiger Ausweis, später erneut versuchen.
      */
     suspend fun wire(context: Context, client: SecureNetworkClient, env: EncryptedMessageEnvelope): EncryptedMessageEnvelope? {
-        if (!Ratchet.isPacked(env.encryptedPayloadBase64)) return env
-        val contact = findContact(context, env.recipientId) ?: return null
+        val payload = env.encryptedPayloadBase64
+        val packed = Ratchet.isPacked(payload)
+        // Fertige Hüllen und die offene Kontaktaufnahme bleiben, wie sie sind.
+        if (!packed && (!MessageCrypto.isSealed(payload) || SealedEnvelope.isSealed(payload))) return env
+        val contact = findContact(context, env.recipientId) ?: return if (packed) null else env
+        var route = Passes.route(contact)
+        if (route == Passes.Route.WAIT) {
+            if (env.pass != Passes.OPEN_OK) {
+                requestKeys(client, env.senderId, env.recipientId)
+                return null
+            }
+            route = Passes.Route.OPEN
+        }
+        if (!packed) return if (route == Passes.Route.SEALED) Passes.wrap(contact, env, payload) else env
         val id = RatchetStore.key(contact.trivorId)
         try {
             // Nicht, während eine empfangene Nachricht verarbeitet wird: Beides ändert denselben Schlüsselstand.
             return synchronized(Vault.gate) {
-                val sealed = RatchetStore.of(context, id, contact.publicKeyBase64).seal(id, Ratchet.unpack(env.encryptedPayloadBase64))
-                env.copy(encryptedPayloadBase64 = sealed)
+                val content = Ratchet.unpack(payload)
+                val head = RatchetStore.of(context, id, contact.publicKeyBase64).sealHead(id, content)
+                if (route == Passes.Route.SEALED) Passes.wrap(contact, env, Ratchet.PREFIX + head, content.bodyB64)
+                else env.copy(encryptedPayloadBase64 = Ratchet.PREFIX + head + content.bodyB64)
             }
         } catch (_: Ratchet.NeedBundle) {
         } catch (_: Exception) {
@@ -322,6 +367,17 @@ object E2ee {
         onKeysRequested: () -> Unit
     ): Incoming {
         val payload = env.encryptedPayloadBase64
+        // Ohne Absenderangabe hat der Server nicht geprüft, von wem die Nachricht kommt. Es zählt nur, was die innere
+        // Nachricht selbst beweist. Auf alles andere antwortet die App nicht einmal.
+        if (env.anonymous) {
+            if (contact == null || contact.isPending || contact.removedByPeer || contact.publicKeyBase64.isBlank()) return Incoming.Drop(null)
+            if (env.sealedHead.isNotEmpty()) return openRatchet(context, env, contact, onNeedBundle)
+            if (!MessageCrypto.isSealed(payload)) {
+                if (kindOfPlainPayload(payload) != Kind.KEYS) return Incoming.Drop(null)
+                handleKeys(context, env, contact) // mit der Aerox-Identität unterschrieben
+                return Incoming.Handled
+            }
+        }
         if (MessageCrypto.isSealed(payload)) {
             val idPub = contact?.publicKeyBase64.orEmpty()
             if (contact == null || idPub.isBlank()) {
@@ -357,7 +413,8 @@ object E2ee {
                 Incoming.Ok(env.copy(encryptedPayloadBase64 = String(plain, Charsets.UTF_8)))
             } catch (e: Exception) {
                 onNeedKeys()
-                Incoming.Drop("Eine Nachricht konnte nicht entschlüsselt oder die Signatur nicht geprüft werden. Sie wurde verworfen.", retry = true)
+                if (env.anonymous) Incoming.Drop(null, retry = true)
+                else Incoming.Drop("Eine Nachricht konnte nicht entschlüsselt oder die Signatur nicht geprüft werden. Sie wurde verworfen.", retry = true)
             }
         }
 
@@ -379,7 +436,10 @@ object E2ee {
         val id = RatchetStore.key(contact.trivorId)
         return try {
             val aad = MessageCrypto.aad(env.senderId, env.recipientId, env.messageId, env.msgType)
-            val opened = RatchetStore.of(context, id, contact.publicKeyBase64).open(id, env.encryptedPayloadBase64, aad)
+            val opened = RatchetStore.of(context, id, contact.publicKeyBase64).let {
+                if (env.sealedHead.isEmpty()) it.open(id, env.encryptedPayloadBase64, aad)
+                else it.open(id, env.sealedHead, env.encryptedPayloadBase64, env.bodyAt, aad)
+            }
             val body = PaddedBody.decode(opened.value)
             if (!contact.ratchet) LocalStorageManager.setReadsV5(context, contact.trivorId, running = true)
             Incoming.Ok(env.copy(encryptedPayloadBase64 = body.payloadB64, msgType = body.msgType, durationMs = body.durationMs), opened.commit)
@@ -393,7 +453,9 @@ object E2ee {
             Incoming.Drop(null, retry = true)
         } catch (_: Exception) {
             onNeedBundle(GAP_UNREADABLE)
-            Incoming.Drop("Eine Nachricht war nicht lesbar oder wurde verändert. Sie wurde verworfen und wird automatisch neu angefordert.", retry = true)
+            // Ohne Absenderangabe kann ein anderer Kontakt den Namen nur vorgetäuscht haben: keinen Hinweis in diesen Chat.
+            if (env.anonymous) Incoming.Drop(null, retry = true)
+            else Incoming.Drop("Eine Nachricht war nicht lesbar oder wurde verändert. Sie wurde verworfen und wird automatisch neu angefordert.", retry = true)
         }
     }
 
@@ -416,6 +478,8 @@ object E2ee {
             val valid = if (rotating) MessageCrypto.verifyPreKey(env.senderId, keyId, encPubB64, sig, idKey)
                         else MessageCrypto.verifyKeyBinding(env.senderId, encPubB64, sig, idKey)
             if (!valid) return
+            // Fehlt noch sein Ausweis, ist die Anfrage erst halb beantwortet.
+            if (Passes.route(contact) != Passes.Route.WAIT) requestAnswered(contact.trivorId)
             MessageCrypto.publicKeyFromX509(encPubB64) // muss ein gültiger Schlüssel sein
 
             if (contact.publicKeyBase64.isNotBlank() && contact.publicKeyBase64 != idPubB64) {

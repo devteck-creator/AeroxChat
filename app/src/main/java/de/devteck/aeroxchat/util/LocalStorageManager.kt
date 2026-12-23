@@ -254,7 +254,15 @@ object LocalStorageManager {
                     // Eigener Name, damit nach dem Update auf AX5 sofort eine neue Mitteilung fällig ist.
                     capsSentAt = obj.optLong("caps5SentAt", 0L),
                     readsV5 = obj.optBoolean("readsV5", false),
-                    ratchet = obj.optBoolean("ratchet", false)
+                    ratchet = obj.optBoolean("ratchet", false),
+                    sealedSender = obj.optBoolean("sealedSender", false),
+                    passId = obj.optLong("passId", 0L),
+                    passSig = obj.optString("passSig", ""),
+                    passKeyBase64 = obj.optString("passKeyBase64", ""),
+                    passSecretBase64 = obj.optString("passSecretBase64", ""),
+                    passSentId = obj.optLong("passSentId", 0L),
+                    passSentAt = obj.optLong("passSentAt", 0L),
+                    passAckedId = obj.optLong("passAckedId", 0L)
                 )
                 if (contact.id != "1" && contact.id != "2") {
                     contactsList.add(contact)
@@ -303,6 +311,14 @@ object LocalStorageManager {
                     put("caps5SentAt", contact.capsSentAt)
                     put("readsV5", contact.readsV5)
                     put("ratchet", contact.ratchet)
+                    put("sealedSender", contact.sealedSender)
+                    put("passId", contact.passId)
+                    put("passSig", contact.passSig)
+                    put("passKeyBase64", contact.passKeyBase64)
+                    put("passSecretBase64", contact.passSecretBase64)
+                    put("passSentId", contact.passSentId)
+                    put("passSentAt", contact.passSentAt)
+                    put("passAckedId", contact.passAckedId)
                 }
                 jsonArray.put(obj)
             }
@@ -401,6 +417,12 @@ object LocalStorageManager {
      */
     @Synchronized
     fun clearChatCompletely(context: Context, trivorId: String) {
+        wipeChatMedia(context, trivorId)
+        clearChatHistory(context, trivorId)
+    }
+
+    /** Überschreibt und löscht die Foto- und Videodateien eines Chats. */
+    private fun wipeChatMedia(context: Context, trivorId: String) {
         val filesDir = context.filesDir
         getChatMessages(context, trivorId)
             .filter { it.msgType == "image" || it.msgType == "video" }
@@ -412,7 +434,6 @@ object LocalStorageManager {
                     }
                 } catch (_: Exception) {}
             }
-        clearChatHistory(context, trivorId)
     }
 
     fun detectMessageType(msgType: String, text: String): String {
@@ -645,11 +666,14 @@ object LocalStorageManager {
 
     @Synchronized
     fun deleteContact(context: Context, trivorId: String) {
+        wipeChatMedia(context, trivorId)
         invalidateCache(trivorId)
         val currentContacts = getContacts(context).toMutableList()
         val filtered = currentContacts.filter { it.trivorId != trivorId }
         saveContacts(context, filtered)
         de.devteck.aeroxchat.crypto.RatchetStore.forget(context, trivorId)
+        // Er darf nicht weiter ohne Absenderangabe schreiben können.
+        if (currentContacts.any { it.trivorId == trivorId && it.passSentId > 0L }) de.devteck.aeroxchat.crypto.Passes.revoke(context)
 
         try {
             val file = File(context.filesDir, getChatFileName(trivorId))
@@ -664,6 +688,8 @@ object LocalStorageManager {
                 avatarFile.delete()
             }
         } catch (_: Exception) {}
+        // Zum Schluss: getContacts() oben hat den Verlauf wieder eingelesen. Bliebe er im Speicher, käme er beim erneuten Hinzufügen zurück.
+        invalidateCache(trivorId)
     }
 
     // --- CHAT HISTORY PERSISTENCE ---
@@ -811,6 +837,30 @@ object LocalStorageManager {
     @Synchronized
     fun setCapsSentAt(context: Context, contactTrivorId: String, at: Long) =
         saveContacts(context, getContacts(context).map { if (it.trivorId.equals(contactTrivorId, ignoreCase = true)) it.copy(capsSentAt = at) else it })
+
+    private fun updateContact(context: Context, trivorId: String, change: (Contact) -> Contact) {
+        val before = getContacts(context)
+        val after = before.map { if (it.trivorId.trim().equals(trivorId.trim(), ignoreCase = true)) change(it) else it }
+        if (after != before) saveContacts(context, after)
+    }
+
+    /** Neuer Zustellausweis eines Kontakts. Ab jetzt gehen Nachrichten an ihn ohne Absenderangabe hinaus. */
+    @Synchronized
+    fun setPeerPass(context: Context, trivorId: String, p: de.devteck.aeroxchat.crypto.DeliveryPass.Peer) = updateContact(context, trivorId) {
+        it.copy(sealedSender = true, passId = p.id, passSig = p.sigB64, passKeyBase64 = p.publicB64, passSecretBase64 = p.secretB64)
+    }
+
+    /** Der Server hat den Ausweis [passId] abgelehnt. Ein inzwischen eingetroffener neuer bleibt. */
+    @Synchronized
+    fun dropPeerPass(context: Context, trivorId: String, passId: Long) =
+        updateContact(context, trivorId) { if (it.passId == passId) it.copy(passId = 0L) else it }
+
+    @Synchronized
+    fun setPassSent(context: Context, trivorId: String, id: Long, at: Long) =
+        updateContact(context, trivorId) { it.copy(passSentId = id, passSentAt = at) }
+
+    @Synchronized
+    fun setPassAcked(context: Context, trivorId: String, id: Long) = updateContact(context, trivorId) { it.copy(passAckedId = id) }
 
     /** Merkt sich den rotierenden Schlüssel eines Kontakts. Ältere (z. B. wiederholt eingespielte) werden ignoriert. */
     @Synchronized

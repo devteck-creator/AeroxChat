@@ -163,7 +163,11 @@ class Ratchet(
 
     /** Der neue Schlüsselstand ist gespeichert, bevor der Umschlag zurückkommt: Kein Schlüssel wird zweimal benutzt. */
     @Synchronized
-    fun seal(contactId: String, content: Content): String {
+    fun seal(contactId: String, content: Content): String = PREFIX + sealHead(contactId, content) + content.bodyB64
+
+    /** Nur der Kopf (Base64, ohne [PREFIX]). Der Inhalt gehört direkt dahinter. */
+    @Synchronized
+    fun sealHead(contactId: String, content: Content): String {
         val tx = Tx(blobs)
         val st = Stores(tx)
         val msg = try {
@@ -182,20 +186,30 @@ class Ratchet(
         }
         tx.commit()
         changes++
-        return PREFIX + Base64.getEncoder().encodeToString(head) + content.bodyB64
+        return Base64.getEncoder().encodeToString(head)
+    }
+
+    fun open(contactId: String, sealed: String, aad: ByteArray): Result<ByteArray> {
+        if (!sealed.startsWith(PREFIX)) throw Rejected("kein AX5-Format")
+        return openParts(contactId, null, sealed, PREFIX.length, aad)
+    }
+
+    /** Kopf und Inhalt getrennt (AX6): [head] mit [PREFIX], der Inhalt steht in [text] ab [bodyAt]. */
+    fun open(contactId: String, head: String, text: String, bodyAt: Int, aad: ByteArray): Result<ByteArray> {
+        if (!head.startsWith(PREFIX)) throw Rejected("kein AX5-Format")
+        return openParts(contactId, head, text, bodyAt, aad)
     }
 
     @Synchronized
-    fun open(contactId: String, sealed: String, aad: ByteArray): Result<ByteArray> {
-        if (!sealed.startsWith(PREFIX)) throw Rejected("kein AX5-Format")
+    private fun openParts(contactId: String, separateHead: String?, text: String, from: Int, aad: ByteArray): Result<ByteArray> {
         val tx = Tx(blobs)
         try {
             // Ohne Zwischenkopie des Textes: Bei großen Medien wären das leicht 50 MB.
-            val data = sealed.toByteArray(Charsets.ISO_8859_1).let { b ->
-                val out = Base64.getDecoder().decode(java.nio.ByteBuffer.wrap(b, PREFIX.length, b.size - PREFIX.length))
+            val data = text.toByteArray(Charsets.ISO_8859_1).let { b ->
+                val out = Base64.getDecoder().decode(java.nio.ByteBuffer.wrap(b, from, b.size - from))
                 if (out.arrayOffset() == 0 && out.remaining() == out.array().size) out.array() else ByteArray(out.remaining()).also { out.get(it) }
             }
-            val input = ByteArrayInputStream(data)
+            val input = ByteArrayInputStream(separateHead?.let { Base64.getDecoder().decode(it.substring(PREFIX.length)) } ?: data)
             val d = DataInputStream(input)
             val type = d.readByte().toInt()
             val cert = d.blob()
@@ -203,7 +217,8 @@ class Ratchet(
             val pad = d.readByte().toInt()
             require(pad in 0..2)
             repeat(pad) { require(d.readByte().toInt() == 0) }
-            val at = data.size - input.available()
+            if (separateHead != null) require(input.available() == 0)
+            val at = if (separateHead != null) 0 else data.size - input.available()
             val st = Stores(tx)
             val cipher = SessionCipher(st, st, st, st, st, address(myId), address(contactId))
             val key = when (type) {
