@@ -1,0 +1,130 @@
+package de.devteck.aeroxchat.network
+
+import android.util.Log
+import kotlinx.coroutines.*
+import okhttp3.*
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+import kotlin.math.min
+
+class TrivorWebSocketClient(
+    private val trivorId: String,
+    private val onMessageReceived: (EncryptedMessageEnvelope) -> Unit,
+    private val onConnected: () -> Unit = {}
+) {
+    @Volatile
+    var isConnected: Boolean = false
+        private set
+
+    private val client = OkHttpClient.Builder()
+        .certificatePinner(Pins.pinner())
+        .pingInterval(30, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .addInterceptor(SigningInterceptor())
+        .readTimeout(0, TimeUnit.MILLISECONDS) // Keep connection open
+        .build()
+
+    private var webSocket: WebSocket? = null
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private var isRunning = false
+    private var reconnectAttempt = 0
+
+    fun start() {
+        if (isRunning) return
+        isRunning = true
+        scope.launch {
+            while (isActive && isRunning) {
+                try {
+                    connect()
+                } catch (e: Exception) {
+                    Log.e("TrivorWebSocket", "Connection error: ${e.localizedMessage}")
+                }
+
+                // Exponential Backoff Reconnect: 1s, 2s, 4s, 8s, up to max 30s
+                val backoffDelay = min(1000L * (1 shl reconnectAttempt), 30000L)
+                reconnectAttempt++
+                Log.d("TrivorWebSocket", "Reconnecting in ${backoffDelay / 1000}s (Attempt $reconnectAttempt)...")
+                delay(backoffDelay)
+            }
+        }
+    }
+
+    private suspend fun connect() = suspendCancellableCoroutine { continuation ->
+        val wsUrl = "wss://trivor.devteck.de/ws/$trivorId"
+        val request = Request.Builder()
+            .url(wsUrl)
+            .header("User-Agent", "AeroxChat-Android/1.2")
+            .build()
+
+        webSocket = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                Log.d("TrivorWebSocket", "WebSocket connected successfully for $trivorId")
+                reconnectAttempt = 0 // Reset backoff on successful connection
+                isConnected = true
+                onConnected()
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                try {
+                    val obj = JSONObject(text)
+                    val senderId = obj.optString("senderId", obj.optString("sender", ""))
+                    val encryptedData = obj.optString("encryptedData", obj.optString("encryptedPayload", ""))
+                    val msgType = obj.optString("msgType", "text")
+                    val timestamp = obj.optLong("timestamp", System.currentTimeMillis())
+                    val durationMs = obj.optLong("durationMs", 0L)
+
+                    if (senderId.isNotBlank() && encryptedData.isNotBlank()) {
+                        val envelope = EncryptedMessageEnvelope(
+                            messageId = obj.optString("messageId", ""),
+                            senderId = senderId,
+                            recipientId = trivorId,
+                            encryptedPayloadBase64 = encryptedData,
+                            ivBase64 = obj.optString("iv", "MOCK_IV"),
+                            signatureBase64 = obj.optString("signature", "MOCK_SIGNATURE"),
+                            timestamp = timestamp,
+                            msgType = msgType,
+                            durationMs = durationMs
+                        )
+                        onMessageReceived(envelope)
+                    }
+                } catch (e: Exception) {
+                    Log.e("TrivorWebSocket", "Failed to parse incoming WS message: ${e.localizedMessage}")
+                }
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                Log.d("TrivorWebSocket", "WebSocket closing: $reason (code: $code)")
+                webSocket.close(code, reason)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                isConnected = false
+                Log.d("TrivorWebSocket", "WebSocket closed: $reason (code: $code)")
+                if (continuation.isActive) continuation.resumeWith(Result.success(Unit))
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                isConnected = false
+                Log.e("TrivorWebSocket", "WebSocket failure: ${t.localizedMessage}")
+                if (continuation.isActive) continuation.resumeWith(Result.success(Unit))
+            }
+        })
+
+        continuation.invokeOnCancellation {
+            webSocket?.close(1000, "Cancelled")
+            webSocket = null
+        }
+    }
+
+    fun sendText(jsonText: String): Boolean {
+        return webSocket?.send(jsonText) ?: false
+    }
+
+    fun stop() {
+        isRunning = false
+        webSocket?.close(1000, "Stopped by user")
+        webSocket = null
+        scope.cancel()
+    }
+}

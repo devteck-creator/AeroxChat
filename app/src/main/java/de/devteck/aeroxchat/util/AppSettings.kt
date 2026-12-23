@@ -1,0 +1,100 @@
+package de.devteck.aeroxchat.util
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import de.devteck.aeroxchat.crypto.SecureFileStore
+import org.json.JSONObject
+import java.io.File
+
+/** Einstellungen, die der Nutzer selbst wählt. Liegen verschlüsselt auf dem Gerät. */
+object AppSettings {
+
+    data class Values(
+        /** Blockiert Screenshots, Bildschirmaufnahmen und die Vorschau im App-Wechsler (bisher immer an). */
+        val screenshotProtection: Boolean = true,
+        /** Zeit im Hintergrund, nach der die App wieder die PIN verlangt. 0 = sofort. */
+        val lockDelayMs: Long = DEFAULT_LOCK_DELAY_MS,
+        /** Benachrichtigungen nennen den Absender nicht. */
+        val hideNotificationNames: Boolean = false,
+        /** Darstellung: 0 = wie das System, 1 = hell, 2 = dunkel. */
+        val themeMode: Int = THEME_DARK
+    )
+
+    const val THEME_SYSTEM = 0
+    const val THEME_LIGHT = 1
+    const val THEME_DARK = 2
+    const val DEFAULT_LOCK_DELAY_MS = 30_000L
+    val LOCK_DELAY_OPTIONS = listOf(0L, 30_000L, 60_000L, 300_000L)
+    private const val FILE_NAME = "trivor_settings.json"
+
+    var values by mutableStateOf(Values())
+        private set
+
+    fun themeLabel(mode: Int): String = when (mode) {
+        THEME_SYSTEM -> "Wie das System"
+        THEME_LIGHT -> "Hell"
+        else -> "Dunkel"
+    }
+
+    fun isDark(mode: Int, systemDark: Boolean): Boolean = when (mode) {
+        THEME_SYSTEM -> systemDark
+        THEME_LIGHT -> false
+        else -> true
+    }
+
+    fun lockDelayLabel(ms: Long): String = when (ms) {
+        0L -> "Sofort"
+        30_000L -> "Nach 30 Sekunden"
+        60_000L -> "Nach 1 Minute"
+        300_000L -> "Nach 5 Minuten"
+        else -> "Nach ${ms / 1000} Sekunden"
+    }
+
+    fun toJson(v: Values): String = JSONObject().apply {
+        put("v", 1)
+        put("screenshotProtection", v.screenshotProtection)
+        put("lockDelayMs", v.lockDelayMs)
+        put("hideNotificationNames", v.hideNotificationNames)
+        put("themeMode", v.themeMode)
+    }.toString()
+
+    /** Liest Einstellungen. Unbekannte oder ungültige Werte fallen auf den Standard zurück. */
+    fun fromJson(json: String): Values {
+        val o = JSONObject(json)
+        val delay = o.optLong("lockDelayMs", DEFAULT_LOCK_DELAY_MS)
+        return Values(
+            screenshotProtection = o.optBoolean("screenshotProtection", true),
+            lockDelayMs = if (delay in LOCK_DELAY_OPTIONS) delay else DEFAULT_LOCK_DELAY_MS,
+            hideNotificationNames = o.optBoolean("hideNotificationNames", false),
+            themeMode = o.optInt("themeMode", THEME_DARK).let { if (it in THEME_SYSTEM..THEME_DARK) it else THEME_DARK }
+        )
+    }
+
+    /** Setzt die Einstellungen im Speicher zurück (nach dem Notfall-Löschen). */
+    fun reset() {
+        values = Values()
+    }
+
+    fun load(context: Context) {
+        val f = File(context.applicationContext.filesDir, FILE_NAME)
+        values = try {
+            if (f.exists()) fromJson(SecureFileStore.readText(f)) else Values()
+        } catch (_: Exception) {
+            Values()
+        }
+        de.devteck.aeroxchat.security.AppLockState.relockAfterMs = values.lockDelayMs
+    }
+
+    fun update(context: Context, transform: (Values) -> Values) {
+        val next = transform(values)
+        values = next
+        de.devteck.aeroxchat.security.AppLockState.relockAfterMs = next.lockDelayMs
+        try {
+            SecureFileStore.writeText(File(context.applicationContext.filesDir, FILE_NAME), toJson(next))
+        } catch (e: Exception) {
+            android.util.Log.e("AppSettings", "Speichern fehlgeschlagen: ${e.javaClass.simpleName}")
+        }
+    }
+}

@@ -1,0 +1,686 @@
+package de.devteck.aeroxchat.ui.profile
+
+import android.os.Build
+import de.devteck.aeroxchat.crypto.Vault
+import de.devteck.aeroxchat.crypto.VaultKeys
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PhonelinkLock
+import androidx.compose.material.icons.filled.Pin
+import androidx.compose.material.icons.filled.ScreenLockPortrait
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.VpnKey
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import de.devteck.aeroxchat.security.AppLockState
+import de.devteck.aeroxchat.ui.onboarding.OnboardingViewModel
+import de.devteck.aeroxchat.ui.theme.AppAccent
+import de.devteck.aeroxchat.ui.theme.AppBackground
+import de.devteck.aeroxchat.ui.theme.AppBorder
+import de.devteck.aeroxchat.ui.theme.AppDivider
+import de.devteck.aeroxchat.ui.theme.AppError
+import de.devteck.aeroxchat.ui.theme.AppOnBackground
+import de.devteck.aeroxchat.ui.theme.AppErrorContainer
+import de.devteck.aeroxchat.ui.theme.AppSurface
+import de.devteck.aeroxchat.ui.theme.AppSurfaceHigh
+import de.devteck.aeroxchat.ui.theme.AppSurfaceVariant
+import de.devteck.aeroxchat.ui.theme.AppTextMuted
+import de.devteck.aeroxchat.ui.theme.Mono
+import de.devteck.aeroxchat.util.AppSettings
+import de.devteck.aeroxchat.util.LocalStorageManager
+
+/**
+ * Einstellungen als eigener Bildschirm (vorher ein Dialog im Profil).
+ * Gruppen: Schlüssel, Darstellung und Datenschutz, App-Sperre, Konto, Gefahrenbereich.
+ * Die Rückfragen zum PIN und zum Löschen des Profils bleiben im Profil und werden über die Rückrufe geöffnet.
+ *
+ * @param pinTick zählt hoch, wenn sich die App-PIN geändert haben kann, damit die Sperr-Zeilen neu gelesen werden.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    viewModel: OnboardingViewModel,
+    pinTick: Int,
+    onBack: () -> Unit,
+    onOpenSecurityInfo: () -> Unit,
+    onSetPin: () -> Unit,
+    onLogout: () -> Unit,
+    onDeleteProfile: () -> Unit
+) {
+    BackHandler(onBack = onBack)
+    val context = LocalContext.current
+    val uiState by viewModel.uiState.collectAsState()
+    val s = AppSettings.values
+    val hasPin = remember(pinTick) { LocalStorageManager.hasAppPin(context) }
+    val versionName = remember {
+        try {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
+        } catch (_: Exception) { "" }
+    }
+
+    Scaffold(
+        containerColor = AppBackground,
+        topBar = {
+            TopAppBar(
+                title = { Text("Einstellungen", fontWeight = FontWeight.Bold, fontSize = 20.sp) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = AppBackground)
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // ---- Schlüssel ----
+            GroupLabel("SCHLÜSSEL")
+            GroupCard {
+                RevealRow(
+                    icon = Icons.Default.Key,
+                    title = "Anmeldeschlüssel",
+                    subtitle = "Wird für die erneute Anmeldung benötigt.",
+                    revealText = uiState.loginCode,
+                    revealMaxLines = Int.MAX_VALUE,
+                    onCopy = {
+                        viewModel.copyLoginCodeToClipboard(context)
+                        Toast.makeText(context, "Anmeldeschlüssel kopiert!", Toast.LENGTH_SHORT).show()
+                    }
+                )
+                RowDivider()
+                RevealRow(
+                    icon = Icons.Default.VpnKey,
+                    title = "Öffentlicher Schlüssel",
+                    subtitle = "secp256r1, ist für deine Kontakte bestimmt.",
+                    revealText = uiState.publicKeyBase64,
+                    revealMaxLines = 4,
+                    onCopy = {
+                        viewModel.copyPublicKeyToClipboard(context)
+                        Toast.makeText(context, "Public Key kopiert!", Toast.LENGTH_SHORT).show()
+                    }
+                )
+            }
+
+            // ---- Darstellung und Datenschutz ----
+            GroupLabel("DARSTELLUNG & DATENSCHUTZ")
+            GroupCard {
+                ChoiceRow(
+                    icon = Icons.Default.Palette,
+                    title = "Darstellung",
+                    subtitle = "Hell, dunkel oder wie das System.",
+                    value = AppSettings.themeLabel(s.themeMode),
+                    options = listOf(AppSettings.THEME_DARK, AppSettings.THEME_LIGHT, AppSettings.THEME_SYSTEM).map { it to AppSettings.themeLabel(it) },
+                    onSelect = { m -> AppSettings.update(context) { it.copy(themeMode = m) } }
+                )
+                RowDivider()
+                SwitchRow(
+                    icon = Icons.Default.ScreenLockPortrait,
+                    title = "Screenshot-Schutz",
+                    subtitle = "Blockiert Screenshots, Aufnahmen und die Vorschau im App-Wechsler.",
+                    checked = s.screenshotProtection,
+                    onChange = { on -> AppSettings.update(context) { it.copy(screenshotProtection = on) } }
+                )
+                RowDivider()
+                SwitchRow(
+                    icon = Icons.Default.NotificationsOff,
+                    title = "Absender verbergen",
+                    subtitle = "In Benachrichtigungen steht nur \"Neue Nachricht\", auch bei entsperrtem Gerät.",
+                    checked = s.hideNotificationNames,
+                    onChange = { on -> AppSettings.update(context) { it.copy(hideNotificationNames = on) } }
+                )
+            }
+
+            // ---- App-Sperre ----
+            GroupLabel("APP-SPERRE")
+            GroupCard {
+                ActionRow(
+                    icon = Icons.Default.Pin,
+                    title = if (hasPin) "App-PIN ändern oder deaktivieren" else "App-PIN einrichten",
+                    subtitle = if (hasPin) "Die App fragt nach der PIN, sobald sie sich sperrt." else "Schützt die App mit einer PIN.",
+                    trailing = if (hasPin) "Aktiv" else "Aus",
+                    onClick = onSetPin
+                )
+                RowDivider()
+                StrongProtectionRow()
+                if (hasPin) {
+                    RowDivider()
+                    ChoiceRow(
+                        icon = Icons.Default.Timer,
+                        title = "Sperren nach",
+                        subtitle = "Zeit im Hintergrund, bis wieder die PIN gefragt wird.",
+                        value = AppSettings.lockDelayLabel(s.lockDelayMs),
+                        options = AppSettings.LOCK_DELAY_OPTIONS.map { it to AppSettings.lockDelayLabel(it) },
+                        onSelect = { ms -> AppSettings.update(context) { it.copy(lockDelayMs = ms) } }
+                    )
+                    RowDivider()
+                    EmergencyPinRow()
+                    RowDivider()
+                    ActionRow(
+                        icon = Icons.Default.Lock,
+                        title = "Jetzt sperren",
+                        subtitle = "Sperrt die App sofort.",
+                        onClick = {
+                            de.devteck.aeroxchat.crypto.Vault.lock()
+                            AppLockState.unlocked = false
+                            onBack()
+                        }
+                    )
+                }
+            }
+
+            // ---- Konto ----
+            GroupLabel("KONTO")
+            GroupCard {
+                ActionRow(
+                    icon = Icons.Default.Info,
+                    title = "Über AeroxChat & Sicherheit",
+                    subtitle = "Was geschützt ist und was noch fehlt.",
+                    onClick = onOpenSecurityInfo
+                )
+                RowDivider()
+                ActionRow(
+                    icon = Icons.AutoMirrored.Filled.Logout,
+                    title = "Abmelden",
+                    subtitle = "Danach brauchst du deinen Anmeldeschlüssel.",
+                    onClick = onLogout
+                )
+            }
+
+            // ---- Gefahrenbereich ----
+            GroupLabel("GEFAHRENBEREICH", color = AppError)
+            GroupCard(border = BorderStroke(1.dp, AppError)) {
+                ActionRow(
+                    icon = Icons.Default.DeleteForever,
+                    title = "Profil endgültig löschen",
+                    subtitle = "Entfernt dein Profil und deine Daten.",
+                    danger = true,
+                    onClick = onDeleteProfile
+                )
+                RowDivider()
+                WipeNowRow()
+            }
+
+            Text(
+                text = if (versionName.isNotBlank()) "AeroxChat v$versionName • devteck.de" else "AeroxChat • devteck.de",
+                style = MaterialTheme.typography.bodySmall,
+                color = AppTextMuted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp, bottom = 32.dp)
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bausteine
+// ---------------------------------------------------------------------------------------------
+
+/** Schalter für den starken Schutz: Chats lassen sich nur nach Entsperren mit der Handy-Sperre lesen. */
+@Composable
+private fun StrongProtectionRow() {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(Vault.isEnabled(context.filesDir)) }
+    var confirm by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    val supported = remember { VaultKeys.isSupported(context) }
+
+    fun finished(result: VaultKeys.Result) {
+        busy = false
+        enabled = Vault.isEnabled(context.filesDir)
+        if (result == VaultKeys.Result.FAILED) {
+            android.widget.Toast.makeText(context, "Umstellen fehlgeschlagen", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    SwitchRow(
+        icon = Icons.Default.Lock,
+        title = "Starker Schutz",
+        subtitle = when {
+            busy -> "Wird umgestellt …"
+            !supported && !enabled -> "Braucht Android 11 und eine Displaysperre."
+            else -> "Chats nur nach Fingerabdruck oder Handy-Code lesbar."
+        },
+        checked = enabled,
+        onChange = { on ->
+            if (busy || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return@SwitchRow
+            if (on) {
+                if (supported) confirm = true
+            } else {
+                busy = true
+                VaultKeys.disable(context, ::finished)
+            }
+        }
+    )
+
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            containerColor = AppSurface,
+            title = { Text("Starken Schutz einschalten?", color = AppOnBackground) },
+            text = {
+                Text(
+                    "Chats und Medien lassen sich dann nur nach Entsperren mit deiner Handy-Sperre lesen. Neue Nachrichten siehst du erst danach, und noch nicht gesendete gehen erst dann raus.\n\nWichtig: Entfernst du die Displaysperre deines Handys, sind alle Chats unwiderruflich verloren.",
+                    color = AppTextMuted
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = false
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        busy = true
+                        VaultKeys.enable(context, ::finished)
+                    }
+                }) { Text("Einschalten", color = AppAccent) }
+            },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Abbrechen", color = AppTextMuted) } }
+        )
+    }
+}
+
+@Composable
+private fun GroupLabel(text: String, color: androidx.compose.ui.graphics.Color = AppAccent) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = color,
+        fontFamily = Mono,
+        modifier = Modifier.padding(start = 4.dp, top = 12.dp)
+    )
+}
+
+@Composable
+private fun GroupCard(border: BorderStroke = BorderStroke(1.dp, AppBorder), content: @Composable () -> Unit) {
+    Surface(
+        color = AppSurface,
+        shape = RoundedCornerShape(16.dp),
+        border = border,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(vertical = 4.dp)) { content() }
+    }
+}
+
+@Composable
+private fun RowDivider() {
+    HorizontalDivider(color = AppDivider, modifier = Modifier.padding(start = 64.dp))
+}
+
+@Composable
+private fun IconBadge(icon: ImageVector, danger: Boolean = false) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (danger) AppErrorContainer else AppSurfaceVariant),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (danger) AppError else AppAccent,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun RowText(title: String, subtitle: String, modifier: Modifier = Modifier, danger: Boolean = false) {
+    Column(modifier = modifier) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall,
+            color = if (danger) AppError else MaterialTheme.colorScheme.onSurface
+        )
+        Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = AppTextMuted)
+    }
+}
+
+@Composable
+private fun ActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    trailing: String? = null,
+    danger: Boolean = false
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconBadge(icon, danger)
+        Spacer(Modifier.width(12.dp))
+        RowText(title, subtitle, Modifier.weight(1f), danger)
+        if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
+            Text(trailing, style = MaterialTheme.typography.labelMedium, color = AppAccent, fontFamily = Mono)
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(icon: ImageVector, title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clickable { onChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconBadge(icon)
+        Spacer(Modifier.width(12.dp))
+        RowText(title, subtitle, Modifier.weight(1f))
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = AppSurface,
+                checkedTrackColor = AppAccent,
+                uncheckedThumbColor = AppTextMuted,
+                uncheckedTrackColor = AppSurfaceHigh,
+                uncheckedBorderColor = AppBorder
+            )
+        )
+    }
+}
+
+/** Zeile mit Auswahlmenü (Darstellung, Sperrzeit). */
+@Composable
+private fun <T> ChoiceRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    value: String,
+    options: List<Pair<T, String>>,
+    onSelect: (T) -> Unit
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .clickable { open = true }
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconBadge(icon)
+            Spacer(Modifier.width(12.dp))
+            RowText(title, subtitle, Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
+            Text(value, style = MaterialTheme.typography.labelMedium, color = AppAccent, fontFamily = Mono)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEach { (key, label) ->
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    onClick = { onSelect(key); open = false }
+                )
+            }
+        }
+    }
+}
+
+/** Zeile, die einen geheimen Wert erst nach Tippen zeigt. */
+@Composable
+private fun RevealRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    revealText: String,
+    revealMaxLines: Int,
+    onCopy: () -> Unit
+) {
+    var shown by remember { mutableStateOf(false) }
+    Column(modifier = Modifier.animateContentSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .clickable { shown = !shown }
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconBadge(icon)
+            Spacer(Modifier.width(12.dp))
+            RowText(title, subtitle, Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
+            Text(if (shown) "Verbergen" else "Anzeigen", style = MaterialTheme.typography.labelMedium, color = AppAccent, fontFamily = Mono)
+        }
+        if (shown) {
+            Surface(
+                color = AppSurfaceVariant,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+            ) {
+                Text(
+                    text = revealText,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = revealMaxLines,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(onClick = onCopy, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                    Text("Kopieren", color = MaterialTheme.colorScheme.onSurface)
+                }
+                OutlinedButton(onClick = { shown = false }, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                    Text("Verbergen", color = AppTextMuted)
+                }
+            }
+        }
+    }
+}
+
+/** Zeile zum Setzen oder Entfernen der Notfall-PIN. Nur sichtbar, wenn eine App-PIN gesetzt ist. */
+@Composable
+private fun EmergencyPinRow() {
+    val context = LocalContext.current
+    var has by remember { mutableStateOf(LocalStorageManager.hasEmergencyPin(context)) }
+    var showDialog by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clickable { showDialog = true }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconBadge(Icons.Default.Warning)
+        Spacer(Modifier.width(12.dp))
+        RowText("Notfall-PIN", "Löscht beim Entsperren sofort alles auf diesem Handy.", Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        Text(
+            if (has) "Gesetzt" else "Aus",
+            style = MaterialTheme.typography.labelMedium,
+            color = if (has) AppError else AppAccent,
+            fontFamily = Mono
+        )
+    }
+
+    if (showDialog) {
+        var pin by remember { mutableStateOf("") }
+        var error by remember { mutableStateOf<String?>(null) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showDialog = false },
+            containerColor = AppSurface,
+            title = { Text("Notfall-PIN", color = MaterialTheme.colorScheme.onSurface) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Gibst du diese PIN am Sperrbildschirm ein, löscht die App sofort alle Chats, Kontakte, Medien, " +
+                            "deine Aerox-ID und die Schlüssel auf diesem Handy und schließt sich ohne Hinweis. " +
+                            "Das lässt sich nicht rückgängig machen. Deine Kontakte erfahren nichts davon.",
+                        color = AppTextMuted, style = MaterialTheme.typography.bodySmall
+                    )
+                    if (!has) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = pin,
+                            onValueChange = { v -> pin = v.filter { it.isDigit() }.take(6); error = null },
+                            label = { Text("Neue Notfall-PIN") },
+                            singleLine = true,
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
+                            )
+                        )
+                        error?.let { Text(it, color = AppError, style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
+            },
+            confirmButton = {
+                if (has) {
+                    TextButton(onClick = {
+                        LocalStorageManager.setEmergencyPin(context, null)
+                        has = false
+                        showDialog = false
+                    }) { Text("Entfernen", color = AppError) }
+                } else {
+                    TextButton(onClick = {
+                        val problem = de.devteck.aeroxchat.security.EmergencyPin.validate(
+                            newPin = pin,
+                            normalPinLength = LocalStorageManager.getAppPinLength(context),
+                            sameAsNormalPin = pin.isNotEmpty() && LocalStorageManager.verifyAppPin(context, pin)
+                        )
+                        if (problem != null) {
+                            error = problem
+                        } else {
+                            LocalStorageManager.setEmergencyPin(context, pin)
+                            has = true
+                            showDialog = false
+                        }
+                    }) { Text("Speichern", color = AppAccent) }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDialog = false }) { Text("Abbrechen", color = AppTextMuted) }
+            }
+        )
+    }
+}
+
+/** Zeile, die nach einer Rückfrage sofort alles löscht, ohne PIN. */
+@Composable
+private fun WipeNowRow() {
+    val context = LocalContext.current
+    var confirm by remember { mutableStateOf(false) }
+    ActionRow(
+        icon = Icons.Default.Warning,
+        title = "Jetzt alles löschen",
+        subtitle = "Löscht sofort alles auf diesem Handy, ohne PIN.",
+        danger = true,
+        onClick = { confirm = true }
+    )
+    if (confirm) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirm = false },
+            containerColor = AppSurface,
+            title = { Text("Alles löschen?", color = AppError) },
+            text = {
+                Text(
+                    "Löscht sofort alle Chats, Kontakte, Medien, deine Aerox-ID, die Schlüssel und die PIN auf diesem Handy. " +
+                        "Danach ist die App wie frisch installiert. Das lässt sich nicht rückgängig machen, " +
+                        "und deine Kontakte erfahren nichts davon.",
+                    color = AppTextMuted
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = false
+                    de.devteck.aeroxchat.util.EmergencyWipe.wipeAndClose(context)
+                }) { Text("Alles löschen", color = AppError) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirm = false }) { Text("Abbrechen", color = AppTextMuted) }
+            }
+        )
+    }
+}

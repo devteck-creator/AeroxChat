@@ -1,0 +1,68 @@
+package de.devteck.aeroxchat.crypto
+
+import org.json.JSONObject
+import java.security.interfaces.ECPublicKey
+import java.util.Base64
+
+/**
+ * Inhalt des eigenen QR-Codes: Aerox-ID und vollständiger Identitätsschlüssel.
+ *
+ * Die Aerox-ID allein ist nur 48 Bit lang. Mit viel Rechenleistung lässt sich ein zweiter Schlüssel mit derselben ID
+ * finden. Deshalb steht der ganze Schlüssel im Code: Wer ihn scannt, akzeptiert danach nur noch genau diesen.
+ *
+ * Das Format {"id":...,"key":...} lesen auch ältere App-Versionen. Reine Funktionen, per Unit-Test geprüft.
+ */
+object ContactQr {
+    private val ID = Regex("AER-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}")
+
+    sealed class Result {
+        /** ID und dazu passender Schlüssel. */
+        data class Full(val id: String, val name: String, val keyB64: String) : Result()
+
+        /** Code einer älteren App-Version: nur die ID, der Schlüssel kommt später über den Server. */
+        data class IdOnly(val id: String, val name: String) : Result()
+
+        /** Der Schlüssel im Code gehört nicht zur ID. */
+        object KeyMismatch : Result()
+
+        object Invalid : Result()
+    }
+
+    // Von Hand gebaut: JSONObject würde "/" im Schlüssel maskieren und den Code unnötig vergrößern.
+    fun encode(id: String, keyB64: String): String = "{\"id\":\"$id\",\"key\":\"$keyB64\"}"
+
+    fun parse(text: String): Result {
+        val raw = text.trim()
+        if (!raw.startsWith("{")) {
+            val id = raw.uppercase()
+            return if (ID.matches(id)) Result.IdOnly(id, "") else Result.Invalid
+        }
+        val json = try { JSONObject(raw) } catch (_: Exception) { return Result.Invalid }
+        val id = json.optString("id", "").trim().uppercase()
+        val name = json.optString("name", "").trim()
+        val key = json.optString("key", "").trim()
+        if (!ID.matches(id)) return Result.Invalid
+        if (key.isEmpty()) return Result.IdOnly(id, name)
+        return try {
+            val der = Base64.getDecoder().decode(key)
+            val pub = MessageCrypto.publicKeyFromX509(key) as ECPublicKey
+            if (pub.params.curve.field.fieldSize != 256 || AeroxId.fromPublicKeyBytes(der) != id) Result.KeyMismatch
+            else Result.Full(id, name, Base64.getEncoder().encodeToString(der))
+        } catch (_: Exception) {
+            Result.KeyMismatch
+        }
+    }
+
+    /**
+     * Vergleicht einen gescannten Kontakt-Code mit dem gespeicherten Schlüssel des Kontakts.
+     * null: Der Text ist kein Kontakt-Code mit Schlüssel.
+     */
+    fun compare(contactId: String, knownKeyB64: String, text: String): SafetyNumber.QrResult? =
+        when (val r = parse(text)) {
+            is Result.Full ->
+                if (r.id.equals(contactId.trim(), ignoreCase = true) && r.keyB64 == knownKeyB64) SafetyNumber.QrResult.MATCH
+                else SafetyNumber.QrResult.MISMATCH
+            Result.KeyMismatch -> SafetyNumber.QrResult.MISMATCH
+            else -> null
+        }
+}

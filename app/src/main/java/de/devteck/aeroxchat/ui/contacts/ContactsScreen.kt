@@ -1,0 +1,809 @@
+@file:Suppress("UNUSED_IMPORT")
+
+package de.devteck.aeroxchat.ui.contacts
+
+import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import de.devteck.aeroxchat.ui.components.AppAvatar
+import de.devteck.aeroxchat.ui.components.ConfirmDialog
+import de.devteck.aeroxchat.ui.components.EmptyState
+import de.devteck.aeroxchat.ui.components.PrimaryButton
+import de.devteck.aeroxchat.ui.theme.AppOnAccent
+import de.devteck.aeroxchat.ui.theme.AppAccentContainer
+import de.devteck.aeroxchat.ui.theme.AppError
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.graphics.scale
+import androidx.lifecycle.viewmodel.compose.viewModel
+import de.devteck.aeroxchat.model.Contact
+import de.devteck.aeroxchat.network.EncryptedMessageEnvelope
+import de.devteck.aeroxchat.network.SecureNetworkClient
+import de.devteck.aeroxchat.ui.onboarding.OnboardingViewModel
+import de.devteck.aeroxchat.ui.theme.AppBorder
+import de.devteck.aeroxchat.ui.theme.AppAccentFill
+import de.devteck.aeroxchat.ui.theme.AppAccent
+import de.devteck.aeroxchat.ui.theme.AppSuccess
+import de.devteck.aeroxchat.ui.theme.AppSurface
+import de.devteck.aeroxchat.ui.theme.AppSurfaceVariant
+import de.devteck.aeroxchat.ui.theme.AppTextMuted
+import de.devteck.aeroxchat.util.LocalStorageManager
+import de.devteck.aeroxchat.util.QrCodeScannerDialog
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import kotlin.time.Duration.Companion.seconds
+
+fun getAvatarBase64(uriString: String?): String {
+    if (uriString.isNullOrBlank()) return ""
+    try {
+        val file = java.io.File(uriString)
+        if (file.exists()) {
+            val bitmap = de.devteck.aeroxchat.crypto.SecureFileStore.decodeBitmap(file.absolutePath) ?: return ""
+            val scaled = bitmap.scale(256, 256)
+            val stream = java.io.ByteArrayOutputStream()
+            scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, stream)
+            val bytes = stream.toByteArray()
+            if (bytes.isNotEmpty()) {
+                return java.util.Base64.getEncoder().encodeToString(bytes).replace("\n", "").replace("\r", "")
+            }
+        }
+    } catch (_: Exception) {}
+    return ""
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ContactsScreen(
+    viewModel: OnboardingViewModel,
+    onContactClick: (Contact) -> Unit = {},
+    /** Treffer in einer Nachricht angetippt: Kontakt, Nachrichten-ID und Suchbegriff. */
+    onMessageClick: (Contact, String, String) -> Unit = { _, _, _ -> }
+) {
+    val context = LocalContext.current
+    val uiState by viewModel.uiState.collectAsState()
+    val coroutineScope = rememberCoroutineScope()
+    val networkClient = remember { SecureNetworkClient("https://trivor.devteck.de/api/v1") }
+
+    var searchQuery by remember { mutableStateOf("") }
+    var showAddDialog by remember { mutableStateOf(false) }
+    var showScannerDialog by remember { mutableStateOf(false) }
+    var addNotice by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var contactToDelete by remember { mutableStateOf<Contact?>(null) }
+    var contactToManage by remember { mutableStateOf<Contact?>(null) }
+
+    val contacts = remember { androidx.compose.runtime.mutableStateListOf<Contact>().also { it.addAll(LocalStorageManager.getContacts(context)) } }
+
+    LaunchedEffect(Unit) {
+        LocalStorageManager.changes.collect {
+            val fresh = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { LocalStorageManager.getContacts(context) }
+            if (fresh != contacts.toList()) {
+                contacts.clear()
+                contacts.addAll(fresh)
+            }
+        }
+    }
+
+    val filteredContacts = contacts.filter {
+        it.name.contains(searchQuery, ignoreCase = true) ||
+                it.trivorId.contains(searchQuery, ignoreCase = true)
+    }
+
+    // Suche in den Nachrichten aller Chats (nur lokal, im Arbeitsspeicher, ab 2 Zeichen)
+    var messageHits by remember { mutableStateOf<List<de.devteck.aeroxchat.ui.chat.ChatSearch.GlobalHit>>(emptyList()) }
+    var searchTick by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { LocalStorageManager.changes.collect { searchTick++ } }
+    LaunchedEffect(searchQuery, searchTick, contacts.size) {
+        if (searchQuery.trim().length < 2) {
+            messageHits = emptyList()
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(200)
+        val snapshot = contacts.toList()
+        messageHits = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            de.devteck.aeroxchat.ui.chat.ChatSearch.searchAll(
+                snapshot.associate { it.trivorId to LocalStorageManager.getChatMessages(context, it.trivorId) },
+                searchQuery
+            )
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Chats",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                if (contacts.isNotEmpty()) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(AppAccentContainer)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "${contacts.size}",
+                            color = AppAccent,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = { showAddDialog = true },
+                containerColor = AppAccentFill,
+                contentColor = AppOnAccent,
+                shape = RoundedCornerShape(18.dp),
+                icon = { Icon(imageVector = Icons.Default.Add, contentDescription = null) },
+                text = { Text("Kontakt", style = MaterialTheme.typography.labelLarge) }
+            )
+        },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { paddingValues ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+        ) {
+            TextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Suchen", color = AppTextMuted) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "Suche",
+                        tint = AppTextMuted
+                    )
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(imageVector = Icons.Default.Close, contentDescription = "Suche löschen", tint = AppTextMuted)
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = AppSurface,
+                    unfocusedContainerColor = AppSurface,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    cursorColor = AppAccent,
+                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            if (filteredContacts.isEmpty() && messageHits.isEmpty()) {
+                if (contacts.isEmpty()) {
+                    EmptyState(
+                        icon = Icons.Default.Lock,
+                        tag = "CHATS / 00",
+                        title = "Noch keine Chats",
+                        message = "Füge einen Kontakt per Aerox-ID oder QR-Code hinzu, um sicher zu schreiben.",
+                        action = { PrimaryButton(text = "Kontakt hinzufügen", onClick = { showAddDialog = true }, modifier = Modifier.fillMaxWidth(0.7f)) }
+                    )
+                } else {
+                    EmptyState(
+                        icon = Icons.Default.Search,
+                        tag = "SUCHE / 00",
+                        title = "Nichts gefunden",
+                        message = "Für „$searchQuery“ gibt es keinen passenden Kontakt."
+                    )
+                }
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(filteredContacts, key = { it.id }) { contact ->
+                        ContactItem(
+                            modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null),
+                            contact = contact,
+                            checked = remember(contact.verifiedSafetyNumber, contact.publicKeyBase64, uiState.trivorId, uiState.publicKeyBase64) {
+                                de.devteck.aeroxchat.crypto.SafetyNumber.isChecked(uiState.trivorId, uiState.publicKeyBase64, contact)
+                            },
+                            onClick = { onContactClick(contact) },
+                            onLongClick = { contactToManage = contact },
+                            onConfirm = {
+                                coroutineScope.launch {
+                                    val confirmText = de.devteck.aeroxchat.util.Handshake.CONFIRM
+                                    val confirmEnvelope = EncryptedMessageEnvelope(
+                                        messageId = System.currentTimeMillis().toString(),
+                                        senderId = uiState.trivorId,
+                                        recipientId = contact.trivorId,
+                                        encryptedPayloadBase64 = java.util.Base64.getEncoder().encodeToString(confirmText.toByteArray()),
+                                        ivBase64 = "MOCK_IV",
+                                        signatureBase64 = "MOCK_SIGNATURE"
+                                    )
+                                    de.devteck.aeroxchat.util.Outbox.send(context, networkClient, confirmEnvelope)
+                                }
+                                val updated = contacts.map { c ->
+                                    if (c.trivorId == contact.trivorId) {
+                                        c.copy(isPending = false, profileOwed = true, lastMessage = "Chat gestartet", lastMessageTime = "Gerade eben")
+                                    } else {
+                                        c
+                                    }
+                                }
+                                LocalStorageManager.saveContacts(context, updated)
+                                contacts.clear()
+                                contacts.addAll(LocalStorageManager.getContacts(context))
+                                Toast.makeText(context, "Kontaktanfrage bestätigt!", Toast.LENGTH_SHORT).show()
+                            },
+                            onReject = {
+                                coroutineScope.launch {
+                                    val rejectEnvelope = EncryptedMessageEnvelope(
+                                        messageId = java.util.UUID.randomUUID().toString(),
+                                        senderId = uiState.trivorId,
+                                        recipientId = contact.trivorId,
+                                        encryptedPayloadBase64 = java.util.Base64.getEncoder().encodeToString("[TRIVOR_REJECTED]".toByteArray()),
+                                        ivBase64 = "MOCK_IV",
+                                        signatureBase64 = "MOCK_SIGNATURE"
+                                    )
+                                    de.devteck.aeroxchat.util.Outbox.send(context, networkClient, rejectEnvelope)
+                                }
+                                LocalStorageManager.deleteContact(context, contact.trivorId)
+                                contacts.clear()
+                                contacts.addAll(LocalStorageManager.getContacts(context))
+                                Toast.makeText(context, "Anfrage abgelehnt.", Toast.LENGTH_SHORT).show()
+                            },
+                            onCancel = {
+                                coroutineScope.launch {
+                                    val cancelEnvelope = EncryptedMessageEnvelope(
+                                        messageId = System.currentTimeMillis().toString(),
+                                        senderId = uiState.trivorId,
+                                        recipientId = contact.trivorId,
+                                        encryptedPayloadBase64 = java.util.Base64.getEncoder().encodeToString("[TRIVOR_CANCEL_REQUEST]".toByteArray()),
+                                        ivBase64 = "MOCK_IV",
+                                        signatureBase64 = "MOCK_SIGNATURE"
+                                    )
+                                    de.devteck.aeroxchat.util.Outbox.send(context, networkClient, cancelEnvelope)
+                                }
+                                LocalStorageManager.deleteContact(context, contact.trivorId)
+                                contacts.clear()
+                                contacts.addAll(LocalStorageManager.getContacts(context))
+                                Toast.makeText(context, "Anfrage abgebrochen.", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                    }
+                    if (messageHits.isNotEmpty()) {
+                        item(key = "msg_header") { MessageSearchHeader(messageHits.size) }
+                        items(messageHits, key = { "hit_" + it.contactId + "_" + it.messageId }) { hit ->
+                            val owner = contacts.firstOrNull { it.trivorId == hit.contactId }
+                            MessageSearchRow(
+                                hit = hit,
+                                contactName = owner?.name ?: hit.contactId,
+                                onClick = { owner?.let { onMessageClick(it, hit.messageId, searchQuery.trim()) } }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Eingetippter oder gescannter Kontakt. Als geprüft gilt er nur mit Schlüssel aus einem direkt gescannten Code. */
+    fun addContact(id: String, name: String, keyB64: String, fromCamera: Boolean) {
+        val existing = LocalStorageManager.getContacts(context).firstOrNull { it.trivorId.equals(id, ignoreCase = true) }
+        val number = if (keyB64.isNotBlank() && fromCamera) {
+            de.devteck.aeroxchat.crypto.SafetyNumber.computeB64(uiState.trivorId, uiState.publicKeyBase64, id, keyB64).orEmpty()
+        } else ""
+        val hint = when {
+            number.isNotBlank() -> "Du hast den Schlüssel direkt vom Handy deines Kontakts gescannt. Der Kontakt ist geprüft."
+            keyB64.isNotBlank() -> "Der Schlüssel aus dem Foto ist gespeichert. Als geprüft gilt der Kontakt erst, wenn du den Code direkt von seinem Handy scannst."
+            else -> "Dieser Kontakt ist noch nicht geprüft. Scannt bei Gelegenheit gegenseitig eure QR-Codes, damit sich niemand dazwischenschalten kann."
+        }
+        when (val plan = de.devteck.aeroxchat.util.AddContact.plan(existing, uiState.trivorId, id, name, keyB64, number, System.currentTimeMillis())) {
+            de.devteck.aeroxchat.util.AddContact.Plan.OwnId ->
+                addNotice = "Das bist du selbst" to "Das ist deine eigene Aerox-ID."
+            de.devteck.aeroxchat.util.AddContact.Plan.KeyConflict ->
+                addNotice = "Schlüssel stimmt NICHT überein" to "Für diesen Kontakt ist ein anderer Schlüssel gespeichert als im QR-Code. Möglich ist, dass sich jemand zwischen euch geschaltet hat. Es wurde nichts geändert. Schickt euch nichts Vertrauliches, bis ihr das persönlich geklärt habt."
+            is de.devteck.aeroxchat.util.AddContact.Plan.Known -> {
+                LocalStorageManager.addContact(context, plan.contact)
+                addNotice = when {
+                    plan.incoming -> "Anfrage wartet schon" to "${plan.contact.name} hat dir bereits eine Anfrage geschickt. Nimm sie in der Liste an. $hint"
+                    number.isNotBlank() -> "Kontakt geprüft" to hint
+                    else -> "Schon in deiner Liste" to "${plan.contact.name} ist bereits dein Kontakt."
+                }
+            }
+            is de.devteck.aeroxchat.util.AddContact.Plan.Request -> {
+                LocalStorageManager.addContact(context, plan.contact)
+                coroutineScope.launch {
+                    val envelope = EncryptedMessageEnvelope(
+                        messageId = System.currentTimeMillis().toString(),
+                        senderId = uiState.trivorId,
+                        recipientId = plan.contact.trivorId,
+                        encryptedPayloadBase64 = java.util.Base64.getEncoder().encodeToString(de.devteck.aeroxchat.util.Handshake.REQUEST.toByteArray()),
+                        ivBase64 = "MOCK_IV",
+                        signatureBase64 = "MOCK_SIGNATURE"
+                    )
+                    de.devteck.aeroxchat.util.Outbox.send(context, networkClient, envelope)
+                }
+                addNotice = "Anfrage gesendet" to hint
+            }
+        }
+        contacts.clear()
+        contacts.addAll(LocalStorageManager.getContacts(context))
+    }
+
+    addNotice?.let { (title, text) ->
+        AlertDialog(
+            onDismissRequest = { addNotice = null },
+            containerColor = AppSurface,
+            title = { Text(title, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium) },
+            text = { Text(text, color = AppTextMuted, fontSize = 13.sp) },
+            confirmButton = { TextButton(onClick = { addNotice = null }) { Text("OK", color = AppAccent) } }
+        )
+    }
+
+    if (showAddDialog) {
+        AddContactDialog(
+            onDismiss = { showAddDialog = false },
+            onAddContact = { trivorId ->
+                showAddDialog = false
+                addContact(trivorId, "", "", false)
+            },
+            onScanQr = {
+                showAddDialog = false
+                showScannerDialog = true
+            }
+        )
+    }
+
+    if (showScannerDialog) {
+        QrCodeScannerDialog(
+            onDismiss = { showScannerDialog = false },
+            onQrScanned = { result, fromCamera ->
+                showScannerDialog = false
+                when (result) {
+                    is de.devteck.aeroxchat.crypto.ContactQr.Result.Full -> addContact(result.id, result.name, result.keyB64, fromCamera)
+                    is de.devteck.aeroxchat.crypto.ContactQr.Result.IdOnly -> addContact(result.id, result.name, "", fromCamera)
+                    de.devteck.aeroxchat.crypto.ContactQr.Result.KeyMismatch ->
+                        addNotice = "QR-Code nicht vertrauenswürdig" to "Der Schlüssel in diesem Code gehört nicht zu der Aerox-ID. Der Kontakt wurde nicht hinzugefügt. Lass dir den Code direkt auf dem Handy deines Kontakts zeigen."
+                    de.devteck.aeroxchat.crypto.ContactQr.Result.Invalid ->
+                        addNotice = "Kein Kontakt-Code" to "Das ist kein QR-Code eines AeroxChat-Profils. Den richtigen Code findet dein Kontakt in seinem Profil."
+                }
+            }
+        )
+    }
+
+    // Long-press Management Dialog (Pin / Unpin / Delete)
+    contactToManage?.let { contact ->
+        AlertDialog(
+            onDismissRequest = { contactToManage = null },
+            containerColor = AppSurface,
+            title = {
+                Text(contact.name, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val targetId = contact.trivorId
+                            contactToManage = null
+                            val success = LocalStorageManager.togglePinContact(context, targetId)
+                            if (!success) {
+                                Toast.makeText(context, "Maximal 3 Kontakte können angepinnt werden.", Toast.LENGTH_LONG).show()
+                            } else {
+                                contacts.clear()
+                                contacts.addAll(LocalStorageManager.getContacts(context))
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = AppAccent)
+                    ) {
+                        Icon(imageVector = Icons.Default.PushPin, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(if (contact.isPinned) "Kontakt loslösen" else "Oben anpinnen", fontWeight = FontWeight.Bold)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            contactToDelete = contact
+                            contactToManage = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                    ) {
+                        Icon(imageVector = Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Kontakt löschen", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { contactToManage = null }) {
+                    Text("Abbrechen", color = AppTextMuted)
+                }
+            }
+        )
+    }
+
+    contactToDelete?.let { contact ->
+        AlertDialog(
+            onDismissRequest = { contactToDelete = null },
+            containerColor = AppSurface,
+            title = {
+                Text("Kontakt löschen?", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(
+                    text = "Möchtest du '${contact.name}' und den gesamten Chatverlauf wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
+                    color = AppTextMuted,
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val targetId = contact.trivorId
+                        contactToDelete = null
+                        coroutineScope.launch {
+                            val deleteEnvelope = EncryptedMessageEnvelope(
+                                messageId = System.currentTimeMillis().toString(),
+                                senderId = uiState.trivorId,
+                                recipientId = targetId,
+                                encryptedPayloadBase64 = java.util.Base64.getEncoder().encodeToString("[TRIVOR_CONTACT_DELETED]".toByteArray()),
+                                ivBase64 = "MOCK_IV",
+                                signatureBase64 = "MOCK_SIGNATURE"
+                            )
+                            de.devteck.aeroxchat.util.Outbox.send(context, networkClient, deleteEnvelope)
+                            // Erst nach dem Verschlüsseln und Senden löschen, sonst fehlen die Schlüssel des Kontakts.
+                            LocalStorageManager.deleteContact(context, targetId)
+                            contacts.clear()
+                            contacts.addAll(LocalStorageManager.getContacts(context))
+                            Toast.makeText(context, "Kontakt gelöscht.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Löschen", color = MaterialTheme.colorScheme.onError, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { contactToDelete = null }) {
+                    Text("Abbrechen", color = AppTextMuted)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+fun AddContactDialog(
+    onDismiss: () -> Unit,
+    onAddContact: (String) -> Unit,
+    onScanQr: () -> Unit
+) {
+    var trivorId by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AppSurface,
+        title = {
+            Text(text = "Kontakt hinzufügen", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Gib die Aerox ID ein oder scanne den QR-Code eines Kontakts.",
+                    fontSize = 13.sp,
+                    color = AppTextMuted
+                )
+
+                OutlinedTextField(
+                    value = trivorId,
+                    onValueChange = { trivorId = it.uppercase() },
+                    placeholder = { Text("Aerox ID (z.B. AER-8A2F-9C31-4B70)", color = AppTextMuted) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = AppSurfaceVariant,
+                        unfocusedContainerColor = AppSurfaceVariant,
+                        focusedBorderColor = AppAccent,
+                        unfocusedBorderColor = AppBorder,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                OutlinedButton(
+                    onClick = onScanQr,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = AppAccent),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.QrCodeScanner,
+                        contentDescription = "QR scannen",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("QR-Code scannen", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    var finalInput = trivorId.trim()
+                    try {
+                        val json = JSONObject(finalInput)
+                        finalInput = json.optString("id", finalInput)
+                    } catch (_: Exception) {}
+                    onAddContact(finalInput.uppercase())
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = AppAccentFill),
+                enabled = trivorId.isNotBlank()
+            ) {
+                Text("Hinzufügen", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Abbrechen", color = AppTextMuted)
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun ContactItem(
+    contact: Contact,
+    /** Schlüssel persönlich geprüft (QR-Code gescannt oder Sicherheitsnummer verglichen). */
+    checked: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onConfirm: () -> Unit = {},
+    onReject: () -> Unit = {},
+    onCancel: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = Color.Transparent,
+        modifier = modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AppAvatar(name = contact.name, avatarPath = contact.avatarPath, size = 54.dp)
+
+                Spacer(modifier = Modifier.width(16.dp))
+
+                // Contact Info
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = contact.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (contact.isPinned) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.Default.PushPin,
+                                    contentDescription = "Angepinnt",
+                                    tint = AppAccent,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                            if (contact.isVerified) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = if (checked) Icons.Default.VerifiedUser else Icons.Default.Lock,
+                                    contentDescription = if (checked) "Geprüft" else "Noch nicht geprüft",
+                                    tint = if (checked) AppSuccess else AppTextMuted,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (contact.unreadCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(AppAccentFill)
+                                        .padding(horizontal = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (contact.unreadCount > 99) "99+" else "${contact.unreadCount}",
+                                        color = AppOnAccent,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Text(
+                                text = contact.lastMessageTime,
+                                fontSize = 12.sp,
+                                color = if (contact.unreadCount > 0) AppAccent else AppTextMuted,
+                                fontWeight = if (contact.unreadCount > 0) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = contact.lastMessage,
+                            fontSize = 13.5.sp,
+                            color = AppTextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+
+                    }
+
+                    if (contact.isPending) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (contact.lastMessage.startsWith("Warte")) {
+                                OutlinedButton(
+                                    onClick = onCancel,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, AppBorder),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = AppTextMuted),
+                                    modifier = Modifier.height(36.dp),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+                                ) {
+                                    Text("Anfrage abbrechen", style = MaterialTheme.typography.labelMedium)
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = onReject,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, AppError.copy(alpha = 0.5f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = AppError),
+                                    modifier = Modifier.height(36.dp),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+                                ) {
+                                    Text("Ablehnen", style = MaterialTheme.typography.labelMedium)
+                                }
+
+                                Button(
+                                    onClick = onConfirm,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = AppAccentFill, contentColor = AppOnAccent),
+                                    modifier = Modifier.height(36.dp),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+                                ) {
+                                    Text("Annehmen", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,59 @@
+package de.devteck.aeroxchat
+
+import de.devteck.aeroxchat.network.EncryptedMessageEnvelope
+import de.devteck.aeroxchat.util.Outbox
+import de.devteck.aeroxchat.util.OutboxPolicy
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class OutboxTest {
+
+    @Test
+    fun backoffDoublesAndIsCapped() {
+        assertEquals(3_000L, OutboxPolicy.backoffMs(1))
+        assertEquals(6_000L, OutboxPolicy.backoffMs(2))
+        assertEquals(12_000L, OutboxPolicy.backoffMs(3))
+        assertEquals(5L * 60 * 1000, OutboxPolicy.backoffMs(50))
+        assertEquals(3_000L, OutboxPolicy.backoffMs(0))
+    }
+
+    @Test
+    fun messagesExpireAfterOneDay() {
+        val now = 10L * 24 * 60 * 60 * 1000
+        assertFalse(OutboxPolicy.isExpired(now - 60_000L, now))
+        assertTrue(OutboxPolicy.isExpired(now - OutboxPolicy.MAX_AGE_MS - 1, now))
+    }
+
+    @Test
+    fun entriesSurviveJsonRoundTrip() {
+        val env = EncryptedMessageEnvelope(
+            messageId = "m-1",
+            senderId = "AER-1111-2222-3333",
+            recipientId = "AER-4444-5555-6666",
+            encryptedPayloadBase64 = "SGFsbG8=",
+            ivBase64 = "MOCK_IV",
+            signatureBase64 = "MOCK_SIGNATURE",
+            timestamp = 1234L,
+            msgType = "audio",
+            durationMs = 4200L
+        )
+        val tracked = Outbox.Entry(env, "AER-4444-5555-6666", "m-1", 100L, 2, 900L)
+        val control = Outbox.Entry(env.copy(messageId = "c-1"), null, null, 200L, 1, 300L)
+
+        val back = Outbox.fromJson(Outbox.toJson(listOf(tracked, control)))
+
+        assertEquals(2, back.size)
+        assertEquals("m-1", back[0].envelope.messageId)
+        assertEquals("audio", back[0].envelope.msgType)
+        assertEquals(4200L, back[0].envelope.durationMs)
+        assertEquals("AER-4444-5555-6666", back[0].contactId)
+        assertEquals("m-1", back[0].messageId)
+        assertEquals(2, back[0].attempts)
+        assertEquals(900L, back[0].nextAttemptAt)
+        assertNull(back[1].contactId)
+        assertNull(back[1].messageId)
+    }
+}

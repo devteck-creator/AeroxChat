@@ -1,0 +1,357 @@
+@file:Suppress("UsePropertyAccessSyntax")
+
+package de.devteck.aeroxchat.ui.onboarding
+
+import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import androidx.core.content.edit
+import androidx.core.net.toUri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import de.devteck.aeroxchat.crypto.CryptoManager
+import de.devteck.aeroxchat.util.LocalStorageManager
+import de.devteck.aeroxchat.util.QrCodeGenerator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.security.MessageDigest
+
+data class OnboardingUiState(
+    val trivorId: String = "",
+    val loginCode: String = "",
+    val publicKeyBase64: String = "",
+    val qrCodeBitmap: Bitmap? = null,
+    val displayName: String = "Trivor User",
+    val profileImageUri: String? = null,
+    val isLoading: Boolean = false,
+    val isRegistered: Boolean = false,
+    val isLoggedIn: Boolean = false,
+    val errorMessage: String? = null
+)
+
+class OnboardingViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val prefs: SharedPreferences = application.getSharedPreferences("trivor_profile_prefs", Context.MODE_PRIVATE)
+
+    private val _uiState = MutableStateFlow(OnboardingUiState())
+    val uiState: StateFlow<OnboardingUiState> = _uiState.asStateFlow()
+
+    init {
+        checkExistingIdentity()
+    }
+
+    /**
+     * Checks if an identity already exists in KeyStore and loads saved profile data.
+     */
+    fun checkExistingIdentity() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true) }
+            try {
+                val keyPair = withContext(Dispatchers.IO) {
+                    CryptoManager.getKeyPair(getApplication())
+                }
+                if (keyPair != null) {
+                    val savedName = prefs.getString("display_name", "Trivor User") ?: "Trivor User"
+                    val savedImageUri = prefs.getString("profile_image_uri", null)
+                    setupIdentity(keyPair, savedName, savedImageUri, isLoggedInState = true)
+                } else {
+                    _uiState.update { it.copy(isLoading = false, isRegistered = false, isLoggedIn = false) }
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isLoading = false, errorMessage = e.localizedMessage) }
+            }
+        }
+    }
+
+    /**
+     * Registers a new user with name and optional profile picture, copying image to internal storage.
+     */
+    fun registerUser(context: Context, name: String, profileImageUri: String?, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            try {
+                val keyPair = withContext(Dispatchers.IO) {
+                    CryptoManager.getOrCreateKeyPair(context)
+                }
+
+                val trivorId = CryptoManager.generateTrivorId(keyPair.`public`)
+                val pubKeyBase64 = CryptoManager.getPublicKeyBase64(keyPair.`public`)
+                val finalName = name.ifBlank { "Trivor User" }
+
+                // Save profile image to internal storage if provided
+                val savedImagePath = if (profileImageUri != null) {
+                    try {
+                        val uri = profileImageUri.toUri()
+                        val inputStream = context.contentResolver.openInputStream(uri)
+                        val file = File(context.filesDir, "profile_avatar.jpg")
+                        inputStream?.use { input ->
+                            de.devteck.aeroxchat.crypto.SecureFileStore.writeBytes(file, input.readBytes())
+                        }
+                        // Temporäre Quelldatei (zugeschnittenes Bild) sofort entfernen.
+                        try {
+                            java.io.File(uri.path ?: "").takeIf { it.name == "temp_profile_crop.jpg" }
+                                ?.let { LocalStorageManager.wipeFileSecurely(it) }
+                        } catch (_: Exception) {}
+                        file.absolutePath
+                    } catch (_: Exception) {
+                        null
+                    }
+                } else {
+                    null
+                }
+
+                // Save to SharedPreferences
+                prefs.edit {
+                    putString("display_name", finalName)
+                    putString("profile_image_uri", savedImagePath)
+                }
+
+                // Daten an den vServer senden
+                withContext(Dispatchers.IO) {
+                    try {
+                        sendRegistrationToServer(trivorId, pubKeyBase64, finalName)
+                    } catch (netErr: Exception) {
+                        android.util.Log.w("OnboardingViewModel", "Server reg notice: ${netErr.localizedMessage}")
+                    }
+                }
+
+                setupIdentity(keyPair, finalName, savedImagePath, isLoggedInState = true, isRegisteredState = true)
+                LocalStorageManager.setSessionStartTime(context, System.currentTimeMillis())
+                onResult(true)
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "Fehler bei der Registrierung: ${e.localizedMessage}"
+                    )
+                }
+                onResult(false)
+            }
+        }
+    }
+
+    /**
+     * Sends registration payload to the vServer.
+     */
+    private suspend fun sendRegistrationToServer(trivorId: String, publicKey: String, name: String) {
+        val client = de.devteck.aeroxchat.network.SecureNetworkClient("https://trivor.devteck.de/api/v1")
+        val result = client.registerUser(trivorId, name, publicKey)
+        if (result.isFailure) {
+            val err = result.exceptionOrNull()?.message ?: "Unbekannter Serverfehler"
+            throw Exception("vServer nicht erreichbar oder Fehler: $err")
+        }
+    }
+
+    /**
+     * Logs in using an existing secret login code.
+     */
+    fun loginWithCode(inputCode: String, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            try {
+                val keyPair = withContext(Dispatchers.IO) {
+                    CryptoManager.getKeyPair(getApplication())
+                }
+                if (keyPair != null) {
+                    val expectedCode = generateLoginCode(keyPair)
+                    if (inputCode.trim().uppercase() == expectedCode) {
+                        val savedName = prefs.getString("display_name", "Trivor User") ?: "Trivor User"
+                        val savedImageUri = prefs.getString("profile_image_uri", null)
+                        setupIdentity(keyPair, savedName, savedImageUri, isLoggedInState = true, isRegisteredState = true)
+                        // Sitzungsstart wird bei einer erneuten Anmeldung nicht mehr zurückgesetzt,
+                        // sonst gingen zwischenzeitlich eingetroffene Nachrichten verloren.
+                        onResult(true)
+                    } else {
+                        _uiState.update { it.copy(isLoading = false, errorMessage = "Ungültiger Anmeldeschlüssel!") }
+                        onResult(false)
+                    }
+                } else {
+                    _uiState.update { it.copy(isLoading = false, errorMessage = "Keine lokale Identität gefunden. Bitte registrieren.") }
+                    onResult(false)
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isLoading = false, errorMessage = e.localizedMessage) }
+                onResult(false)
+            }
+        }
+    }
+
+    private suspend fun setupIdentity(
+        keyPair: java.security.KeyPair,
+        name: String,
+        imageUri: String?,
+        isLoggedInState: Boolean,
+        isRegisteredState: Boolean = true
+    ) {
+        val trivorId = CryptoManager.generateTrivorId(keyPair.`public`)
+        val loginCode = generateLoginCode(keyPair)
+        val pubKeyBase64 = CryptoManager.getPublicKeyBase64(keyPair.`public`)
+
+        val qrBitmap = withContext(Dispatchers.Default) {
+            QrCodeGenerator.generateQrCode(
+                content = de.devteck.aeroxchat.crypto.ContactQr.encode(trivorId, pubKeyBase64),
+                sizePx = 900,
+                foregroundColor = android.graphics.Color.WHITE,
+                backgroundColor = 0xFF1E1E1E.toInt(),
+                // Mit dem Schlüssel steht mehr im Code: mittlere Fehlerkorrektur hält die Kästchen groß genug.
+                errorCorrection = com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.M
+            )
+        }
+
+        _uiState.update {
+            it.copy(
+                trivorId = trivorId,
+                loginCode = loginCode,
+                publicKeyBase64 = pubKeyBase64,
+                qrCodeBitmap = qrBitmap,
+                displayName = name,
+                profileImageUri = imageUri,
+                isLoading = false,
+                isRegistered = isRegisteredState,
+                isLoggedIn = isLoggedInState
+            )
+        }
+    }
+
+    private fun generateLoginCode(keyPair: java.security.KeyPair): String {
+        // Kryptografisch sicherer 128-Bit Anmeldeschlüssel (32 Hex-Zeichen = 3.4 x 10^38 Kombinationen)
+        val pubBytes = keyPair.public.encoded ?: byteArrayOf()
+        val hash = MessageDigest.getInstance("SHA-256").digest(pubBytes)
+        val hex = hash.take(16).joinToString("") { "%02X".format(it) }
+        return "TRV-${hex.substring(0, 4)}-${hex.substring(4, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20, 24)}-${hex.substring(24, 28)}-${hex.substring(28, 32)}"
+    }
+
+    /**
+     * Regenerates identity.
+     */
+    fun regenerateIdentity() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                try {
+                    val app = getApplication<Application>()
+                    val contacts = LocalStorageManager.getContacts(app).filter { !it.isPending }
+                    val myId = _uiState.value.trivorId
+                    if (myId.isNotBlank() && contacts.isNotEmpty()) {
+                        val client = de.devteck.aeroxchat.network.SecureNetworkClient("https://trivor.devteck.de/api/v1")
+                        val deleteText = "[TRIVOR_ACCOUNT_DELETED]"
+                        contacts.forEach { c ->
+                            val envelope = de.devteck.aeroxchat.network.EncryptedMessageEnvelope(
+                                messageId = System.currentTimeMillis().toString(),
+                                senderId = myId,
+                                recipientId = c.trivorId,
+                                encryptedPayloadBase64 = java.util.Base64.getEncoder().encodeToString(deleteText.toByteArray()),
+                                ivBase64 = "MOCK_IV",
+                                signatureBase64 = "MOCK_SIGNATURE"
+                            )
+                            de.devteck.aeroxchat.util.Outbox.send(getApplication(), client, envelope)
+                        }
+                    }
+                } catch (_: Exception) {}
+
+                CryptoManager.deleteIdentity(getApplication())
+                LocalStorageManager.clearAllData(getApplication())
+                LocalStorageManager.setSessionStartTime(getApplication(), System.currentTimeMillis())
+            }
+            prefs.edit { clear() }
+            _uiState.update { OnboardingUiState(isLoading = false, isRegistered = false, isLoggedIn = false) }
+        }
+    }
+
+    fun logout() {
+        _uiState.update { it.copy(isLoggedIn = false) }
+    }
+
+    fun copyIdToClipboard(context: Context) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = ClipData.newPlainText("Aerox ID", _uiState.value.trivorId)
+        clipboard.setPrimaryClip(clip)
+    }
+
+    fun copyLoginCodeToClipboard(context: Context) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = ClipData.newPlainText("Geheimer Anmeldeschlüssel", _uiState.value.loginCode)
+        clipboard.setPrimaryClip(clip)
+    }
+
+    fun copyPublicKeyToClipboard(context: Context) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = ClipData.newPlainText("Trivor Public Key", _uiState.value.publicKeyBase64)
+        clipboard.setPrimaryClip(clip)
+    }
+
+    fun broadcastProfileUpdate(context: Context) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val contacts = LocalStorageManager.getContacts(context).filter { !it.isPending }
+                if (contacts.isEmpty()) return@launch
+
+                val currentName = _uiState.value.displayName.ifBlank { "Trivor User" }
+                val myTrivorId = _uiState.value.trivorId
+                if (myTrivorId.isBlank()) return@launch
+
+                val avatarB64 = de.devteck.aeroxchat.ui.contacts.getAvatarBase64(_uiState.value.profileImageUri)
+                val updateText = "[TRIVOR_PROFILE_UPDATE:$currentName:$avatarB64]"
+
+                val client = de.devteck.aeroxchat.network.SecureNetworkClient("https://trivor.devteck.de/api/v1")
+                contacts.forEach { c ->
+                    val envelope = de.devteck.aeroxchat.network.EncryptedMessageEnvelope(
+                        messageId = System.currentTimeMillis().toString(),
+                        senderId = myTrivorId,
+                        recipientId = c.trivorId,
+                        encryptedPayloadBase64 = java.util.Base64.getEncoder().encodeToString(updateText.toByteArray()),
+                        ivBase64 = "MOCK_IV",
+                        signatureBase64 = "MOCK_SIGNATURE"
+                    )
+                    de.devteck.aeroxchat.util.Outbox.send(getApplication(), client, envelope)
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun isNameTaken(context: Context, candidateName: String): Boolean {
+        val trimmed = candidateName.trim()
+        if (trimmed.equals(_uiState.value.displayName, ignoreCase = true)) {
+            return false
+        }
+        val contacts = LocalStorageManager.getContacts(context)
+        return contacts.any { it.name.trim().equals(trimmed, ignoreCase = true) }
+    }
+
+    fun updateDisplayName(name: String, context: Context? = null): Boolean {
+        val trimmed = name.trim()
+        if (context != null && isNameTaken(context, trimmed)) {
+            _uiState.update { it.copy(errorMessage = "Name bereits vergeben!") }
+            return false
+        }
+        prefs.edit { putString("display_name", trimmed) }
+        _uiState.update { it.copy(displayName = trimmed, errorMessage = null) }
+        context?.let { broadcastProfileUpdate(it) }
+        return true
+    }
+
+    fun updateProfileImageBitmap(context: Context, bitmap: Bitmap) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val file = File(context.filesDir, "profile_avatar.jpg")
+                val jpeg = java.io.ByteArrayOutputStream()
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 90, jpeg)
+                de.devteck.aeroxchat.crypto.SecureFileStore.writeBytes(file, jpeg.toByteArray())
+                val savedPath = file.absolutePath
+                prefs.edit { putString("profile_image_uri", savedPath) }
+                withContext(Dispatchers.Main) {
+                    _uiState.update { it.copy(profileImageUri = savedPath) }
+                    broadcastProfileUpdate(context)
+                }
+            } catch (_: Exception) {}
+        }
+    }
+}

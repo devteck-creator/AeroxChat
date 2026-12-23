@@ -1,0 +1,325 @@
+package de.devteck.aeroxchat.ui.security
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Autorenew
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.PhonelinkLock
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.VpnKey
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import de.devteck.aeroxchat.ui.theme.AppBorder
+import de.devteck.aeroxchat.ui.theme.AppAccentContainer
+import de.devteck.aeroxchat.ui.theme.AppAccent
+import de.devteck.aeroxchat.ui.theme.AppSuccess
+import de.devteck.aeroxchat.ui.theme.AppSuccessContainer
+import de.devteck.aeroxchat.ui.theme.AppSurface
+import de.devteck.aeroxchat.ui.theme.AppSurfaceVariant
+import de.devteck.aeroxchat.ui.theme.AppTextMuted
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SecurityInfoScreen(
+    onBack: () -> Unit
+) {
+    BackHandler(onBack = onBack)
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = "Sicherheit & Architektur",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 19.sp
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Zurück",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground
+                )
+            )
+        },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { paddingValues ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Header Banner Card
+            Surface(
+                color = AppSuccessContainer,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, AppSuccess.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        color = AppSurfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.size(52.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Shield,
+                                contentDescription = "Shield",
+                                tint = AppSuccess,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "AeroxChat Security",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Ehrlicher Überblick: was heute geschützt ist und was noch fehlt.",
+                            fontSize = 12.5.sp,
+                            color = AppTextMuted,
+                            lineHeight = 16.sp
+                        )
+                    }
+                }
+            }
+
+            SectionHeader(title = "Heute aktiv")
+
+            SecurityFeatureCard(
+                icon = Icons.Default.Security,
+                title = "Screenshot- und App-Wechsler-Schutz",
+                subtitle = "Android FLAG_SECURE",
+                description = "Standardmäßig sind Screenshots und Bildschirmaufnahmen blockiert, und AeroxChat erscheint nicht in der Übersicht der zuletzt genutzten Apps. Im Profil lässt sich das ausschalten."
+            )
+
+            SecurityFeatureCard(
+                icon = Icons.Default.Lock,
+                title = "App-Sperre mit PIN",
+                subtitle = "Gehasht, Wartezeiten, Auto-Löschen",
+                description = "Die PIN wird nur als Hash mit Salt gespeichert. Die App sperrt sich nach einstellbarer Zeit im Hintergrund erneut. Ab dem dritten Fehlversuch gibt es Wartezeiten, beim siebten Fehlversuch werden alle Chats, Kontakte, Medien, Schlüssel und deine Aerox-ID unwiderruflich gelöscht."
+            )
+
+            SecurityFeatureCard(
+                icon = Icons.Default.Key,
+                title = "Identität im Android-Keystore",
+                subtitle = "secp256r1, ohne Telefonnummer oder E-Mail",
+                description = "Dein Schlüssel wird vom Android-Keystore verwaltet und kann nicht ausgelesen werden (je nach Gerät hardwaregestützt). Deine Aerox ID wird daraus abgeleitet."
+            )
+
+            SecurityFeatureCard(
+                icon = Icons.Default.Storage,
+                title = "Keine Backups",
+                subtitle = "Cloud-Backup und Geräteübertragung ausgeschlossen",
+                description = "Chats und Einstellungen werden weder in die Cloud gesichert noch auf ein neues Gerät übertragen. Ein Gerätewechsel bedeutet eine neue Identität."
+            )
+
+            SecurityFeatureCard(
+                icon = Icons.Default.PhonelinkLock,
+                title = "Diskrete Benachrichtigungen",
+                subtitle = "Kein Name auf dem Sperrbildschirm",
+                description = "Bei gesperrtem Bildschirm zeigt AeroxChat nur \"Neue Nachricht\" an, ohne den Namen des Absenders."
+            )
+
+            SecurityFeatureCard(
+                icon = Icons.Default.Dns,
+                title = "Nur verschlüsselte Verbindung (HTTPS)",
+                subtitle = "Unverschlüsselter Datenverkehr ist verboten",
+                description = "Alle Verbindungen zum Server laufen über HTTPS und WSS. Zusätzlich ist in der App festgelegt, über welche Zertifikatswurzeln (Let's Encrypt) der Server erreicht werden darf (Pinning)."
+            )
+
+            SecurityFeatureCard(
+                icon = Icons.Default.Shield,
+                title = "Ende-zu-Ende-Verschlüsselung",
+                subtitle = "Signal-Protokoll, neuer Schlüssel je Nachricht",
+                description = "Jede Nachricht wird auf deinem Gerät mit einem eigenen Schlüssel verschlüsselt, der danach gelöscht wird. Dafür nutzt AeroxChat die Bibliothek libsignal (AGPL-3.0). Der Schlüsselaustausch ist zusätzlich gegen künftige Quantencomputer geschützt (ML-KEM). Der Server sieht nur verschlüsselte Daten, aber weiterhin, wer wann wem schreibt. Größen sieht er nur noch in groben Stufen, ob es Text, ein Bild oder eine Sprachnachricht ist, steht nicht mehr lesbar dabei. Das neue Verfahren beginnt von selbst, sobald ihr beide mindestens Version 2.0.0 habt und euch geschrieben habt. Die Unterschrift mit deiner Aerox-Identität schützt den Schlüsselaustausch."
+            )
+
+            SecurityFeatureCard(
+                icon = Icons.Default.VpnKey,
+                title = "Kontakte prüfen",
+                subtitle = "Voller Schlüssel im QR-Code",
+                description = "Dein QR-Code enthält deinen vollständigen Schlüssel. Wer ihn direkt von deinem Handy scannt, hat dich geprüft, und seine App akzeptiert nur noch diesen Schlüssel. Bei eingetippten IDs vertraut die App beim ersten Austausch dem Schlüssel, der zur Aerox-ID passt. Die ID ist kurz und lässt sich mit sehr viel Rechenleistung nachahmen, deshalb steht dort „noch nicht geprüft“, bis ihr den Code scannt oder die Sicherheitsnummer vergleicht."
+            )
+
+            SecurityFeatureCard(
+                icon = Icons.Default.VpnKey,
+                title = "Schutz beim Tippen",
+                subtitle = "Inkognito-Tastatur, keine fremden Overlays",
+                description = "AeroxChat bittet die Tastatur, aus deinen Eingaben nichts zu lernen; ob sie sich daran hält, liegt bei der Tastatur-App. Fremde Fenster über der App werden ab Android 12 ausgeblendet."
+            )
+
+            SectionHeader(title = "Grenzen des Schutzes")
+
+            SecurityFeatureCard(
+                icon = Icons.Default.VpnKey,
+                title = "Ältere Versionen bei Kontakten",
+                subtitle = "Dort noch Schlüssel für 7 Tage",
+                description = "Hat dein Kontakt noch eine ältere Version als 2.0.0, wechseln die Schlüssel nur alle 7 Tage und werden nach gut drei Wochen gelöscht. Wird ein solcher Schlüssel gestohlen, sind mitgeschnittene Nachrichten der letzten rund drei Wochen lesbar. Chats, die noch auf dem Handy liegen, sind davon unabhängig."
+            )
+
+            SecurityFeatureCard(
+                icon = Icons.Default.Memory,
+                title = "Lokale Daten: Schutz hängt am Gerät",
+                subtitle = "Verschlüsselt mit Android-Keystore",
+                description = "Chats und Medien liegen verschlüsselt im App-Speicher. Ohne den starken Schutz (Einstellungen, App-Sperre) darf die App ihre Daten jederzeit entschlüsseln. Mit ihm sind Chats und Medien nur nach Entsperren mit der Handy-Sperre lesbar, Kontaktnamen und ungesendete Nachrichten nicht eingeschlossen. Gegen Schadsoftware auf einem entsperrten Handy hilft beides nicht."
+            )
+
+            SecurityFeatureCard(
+                icon = Icons.Default.PhonelinkLock,
+                title = "Root-Erkennung ist nur eine einfache Prüfung",
+                subtitle = "Kein vollständiger Schutz",
+                description = "AeroxChat sucht nach bekannten Root-Dateien und erkennt angehängte Debugger. Das ist leicht zu umgehen und ersetzt keinen Schutz des Geräts."
+            )
+
+            SecurityFeatureCard(
+                icon = Icons.Default.Speed,
+                title = "Angaben zum Server",
+                subtitle = "Vom Betreiber, in der App nicht prüfbar",
+                description = "Der Betreiber gibt an, dass der Server keine Nachrichten dauerhaft speichert und keine IP-Adressen protokolliert. Die App kann das nicht überprüfen. Dem Server sind Absender, Empfänger und Zeitpunkt jeder Nachricht bekannt."
+            )
+
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = "AeroxChat v2.0.0 • devteck.de",
+                fontSize = 12.sp,
+                color = AppTextMuted,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            )
+
+            Spacer(modifier = Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+fun SectionHeader(title: String) {
+    Text(
+        text = title.uppercase(),
+        fontSize = 12.sp,
+        fontFamily = de.devteck.aeroxchat.ui.theme.Mono,
+        letterSpacing = 1.sp,
+        color = AppAccent,
+        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+    )
+}
+
+@Composable
+fun SecurityFeatureCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    description: String
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = AppSurface),
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, AppBorder, RoundedCornerShape(18.dp))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = AppAccent,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = AppAccent
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = description,
+                fontSize = 12.5.sp,
+                color = AppTextMuted,
+                lineHeight = 17.5.sp
+            )
+        }
+    }
+}
