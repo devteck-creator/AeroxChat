@@ -15,6 +15,9 @@ object NotificationHelper {
     private const val CHANNEL_NAME = "Sichere Nachrichten"
     private const val NOTIFICATION_ID = 1001
 
+    /** Statt eines Namens: Meldung über eine Anfrage. */
+    const val REQUEST = "Neue Kontaktanfrage"
+
     fun showSecureNotification(context: Context, senderName: String) {
         val hideName = AppSettings.values.hideNotificationNames
         createNotificationChannel(context)
@@ -32,7 +35,7 @@ object NotificationHelper {
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentTitle("AeroxChat")
-            .setContentText(if (hideName) "Neue Nachricht" else "Neue Nachricht von $senderName")
+            .setContentText(if (hideName) "Neue Nachricht" else if (senderName == REQUEST) REQUEST else "Neue Nachricht von $senderName")
             // Auf dem Sperrbildschirm erscheint nur ein neutraler Text ohne Namen.
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(

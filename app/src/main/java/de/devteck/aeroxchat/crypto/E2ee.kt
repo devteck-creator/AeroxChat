@@ -136,6 +136,8 @@ object E2ee {
                 return result.isSuccess
             Passes.rejected(context, env.recipientId, wrapped.pass)
         }
+        // Verborgene Kontaktaufnahme läuft noch: auf den Ausweis warten, nicht offen senden.
+        if (openOk && introRunning(contact)) return false
         // Lange kein Kontakt: nichts offen senden. Braucht er den Schlüssel wieder, fragt seine App von selbst danach.
         if (!openOk && Passes.route(findContact(context, env.recipientId)) != Passes.Route.OPEN) return true
         return client.sendMessage(env).isSuccess
@@ -178,7 +180,8 @@ object E2ee {
     fun requestAnswered(contactId: String) = synchronized(lastKeyRequest) { lastKeyRequest.remove(RatchetStore.key(contactId)); Unit }
 
     /** Bittet den Kontakt um seine Schlüssel und seinen Zustellausweis. */
-    suspend fun requestKeys(client: SecureNetworkClient, myId: String, to: String) {
+    suspend fun requestKeys(context: Context, client: SecureNetworkClient, myId: String, to: String) {
+        if (introRunning(findContact(context, to))) return
         val now = System.currentTimeMillis()
         synchronized(lastKeyRequest) {
             val key = RatchetStore.key(to)
@@ -191,6 +194,9 @@ object E2ee {
         } catch (_: Exception) {
         }
     }
+
+    /** Der Kontakt wurde über seine Einladung angeschrieben und hat seinen Ausweis noch nicht geschickt. */
+    private fun introRunning(contact: Contact?): Boolean = contact?.intro != null && (contact.isPending || contact.intro.accepted)
 
     private fun findContact(context: Context, id: String): Contact? =
         LocalStorageManager.getContacts(context).firstOrNull { it.trivorId.trim().equals(id.trim(), ignoreCase = true) }
@@ -256,9 +262,10 @@ object E2ee {
         var route = Passes.route(contact)
         if (route == Passes.Route.WAIT) {
             if (env.pass != Passes.OPEN_OK) {
-                requestKeys(client, env.senderId, env.recipientId)
+                requestKeys(context, client, env.senderId, env.recipientId)
                 return null
             }
+            if (introRunning(contact)) return null
             route = Passes.Route.OPEN
         }
         if (!packed) return if (route == Passes.Route.SEALED) Passes.wrap(contact, env, payload) else env
@@ -316,7 +323,7 @@ object E2ee {
         val usable = hasPreKey && PreKeys.isUsable(contact!!.preKeyId, System.currentTimeMillis())
         val legacyKey = if (hasPreKey) "" else contact?.encPublicKeyBase64.orEmpty()
         if (!usable && legacyKey.isBlank()) {
-            requestKeys(client, env.senderId, env.recipientId)
+            requestKeys(context, client, env.senderId, env.recipientId)
             return null
         }
         return try {
@@ -381,7 +388,8 @@ object E2ee {
         if (MessageCrypto.isSealed(payload)) {
             val idPub = contact?.publicKeyBase64.orEmpty()
             if (contact == null || idPub.isBlank()) {
-                onNeedKeys()
+                // Von Unbekannten nimmt die App keine Schlüssel an, also auch nicht danach fragen.
+                if (contact != null && !contact.removedByPeer) onNeedKeys()
                 return Incoming.Drop("Eine verschlüsselte Nachricht konnte nicht gelesen werden, weil die Schlüssel noch fehlen. Bitte bitte deinen Kontakt, sie nochmal zu senden.", retry = true)
             }
             if (payload.startsWith(Ratchet.PREFIX)) return openRatchet(context, env, contact, onNeedBundle)
@@ -421,9 +429,11 @@ object E2ee {
         return when (kindOfPlainPayload(payload)) {
             Kind.REQUEST -> Incoming.Ok(env)
             Kind.KEYS -> { handleKeys(context, env, contact); Incoming.Handled }
-            Kind.KEYREQ -> { if (contact != null && !contact.isPending) onKeysRequested(); Incoming.Handled }
+            Kind.KEYREQ -> { if (contact != null && !contact.isPending && !contact.removedByPeer) onKeysRequested(); Incoming.Handled }
             Kind.CONFIRM, Kind.REJECT, Kind.CANCEL ->
-                if (contact == null || contact.isPending || (contact.encPublicKeyBase64.isBlank() && contact.preKeyId == 0L)) Incoming.Ok(env)
+                // Verborgen gestellte Anfragen werden nur verborgen beantwortet.
+                if (introRunning(contact)) Incoming.Drop(null)
+                else if (contact == null || contact.isPending || (contact.restartAsked && kindOfPlainPayload(payload) == Kind.CANCEL) || (contact.encPublicKeyBase64.isBlank() && contact.preKeyId == 0L)) Incoming.Ok(env)
                 else Incoming.Drop("Eine unverschlüsselte Steuernachricht wurde verworfen.")
             Kind.OTHER ->
                 Incoming.Drop(
@@ -457,6 +467,11 @@ object E2ee {
             if (env.anonymous) Incoming.Drop(null, retry = true)
             else Incoming.Drop("Eine Nachricht war nicht lesbar oder wurde verändert. Sie wurde verworfen und wird automatisch neu angefordert.", retry = true)
         }
+    }
+
+    /** Schlüssel aus einer unterschriebenen Kontaktnachricht (siehe [ContactNote]) übernehmen. */
+    fun applyKeys(context: Context, contactId: String, text: String) {
+        if (text.startsWith(KEYS3)) handleKeys(context, plainEnvelope(contactId, "", text), findContact(context, contactId))
     }
 
     /** Prüft und speichert die Schlüssel eines Kontakts. Schlüssel werden nie still ersetzt. */

@@ -201,7 +201,7 @@ fun SecurityInfoScreen(
                 icon = Icons.Default.VisibilityOff,
                 title = "Verborgener Absender",
                 subtitle = "Nachrichten ohne lesbare Absenderangabe",
-                description = "Sobald ihr beide mindestens Version 2.1.0 habt, steht dein Absender nur noch verschlüsselt in jeder Nachricht. Statt dich anzumelden, zeigt deine App dem Server einen Zustellausweis deines Kontakts. Den haben alle seine Kontakte, der Server kann daran also nicht ablesen, wer schreibt. Entfernst du jemanden, bekommen alle anderen einen neuen Ausweis und der alte wird gesperrt. Das beginnt kurz nach der ersten Nachricht von selbst."
+                description = "Sobald ihr beide mindestens Version 2.1.0 habt, steht dein Absender nur noch verschlüsselt in jeder Nachricht. Statt dich anzumelden, zeigt deine App dem Server einen Zustellausweis deines Kontakts. Den haben alle seine Kontakte, der Server kann daran also nicht ablesen, wer schreibt. Entfernst du jemanden, bekommen alle anderen einen neuen Ausweis und der alte wird gesperrt. Das beginnt von selbst. Bei Kontakten ab Version 2.2.0, die du über ihren QR-Code hinzufügst, gilt es schon für die Anfrage, die Annahme und die Ablehnung."
             )
 
             SecurityFeatureCard(
@@ -245,14 +245,14 @@ fun SecurityInfoScreen(
                 icon = Icons.Default.Speed,
                 title = "Angaben zum Server",
                 subtitle = "Vom Betreiber, in der App nicht prüfbar",
-                description = "Der Betreiber gibt an, dass der Server keine Nachrichten dauerhaft speichert und keine IP-Adressen protokolliert. Die App kann das nicht überprüfen. Dem Server sind Empfänger, Zeitpunkt und ungefähre Größe jeder Nachricht bekannt, bei Kontakten mit älteren Versionen auch der Absender. Wer wen als Kontakt hinzufügt, sieht er ebenfalls. Außerdem sieht er technisch die IP-Adresse jeder Verbindung. Ein manipulierter Server könnte daran oft erraten, wer eine Nachricht geschickt hat."
+                description = "Der Betreiber gibt an, dass der Server keine Nachrichten dauerhaft speichert und keine IP-Adressen protokolliert. Die App kann das nicht überprüfen. Dem Server sind Empfänger, Zeitpunkt und ungefähre Größe jeder Nachricht bekannt, bei Kontakten mit älteren Versionen auch der Absender. Fügst du jemanden über eine eingetippte ID oder einen alten QR-Code hinzu, sieht er auch das, die App fragt dich vorher. Bei Anfragen über einen aktuellen QR-Code sieht er nur, dass jemand angefragt wird, nicht von wem. War ein Kontakt lange nicht erreichbar, fragt die App selten offen nach neuen Schlüsseln. Außerdem sieht er technisch die IP-Adresse jeder Verbindung. Ein manipulierter Server könnte daran oft erraten, wer eine Nachricht oder Anfrage geschickt hat, besonders wenn ihr beim Scannen im selben WLAN seid."
             )
 
 
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = "AeroxChat v2.1.0 • devteck.de",
+                text = "AeroxChat v2.2.0 • devteck.de",
                 fontSize = 12.sp,
                 color = AppTextMuted,
                 fontFamily = FontFamily.Monospace,

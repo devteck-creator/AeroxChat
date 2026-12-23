@@ -33,7 +33,9 @@ data class EncryptedMessageEnvelope(
     val anonymous: Boolean = false,
     /** Eingehend bei AX6 mit Inhalt: Kopf der inneren Nachricht. Der Inhalt steht in [encryptedPayloadBase64] ab [bodyAt]. */
     val sealedHead: String = "",
-    val bodyAt: Int = 0
+    val bodyAt: Int = 0,
+    /** Eingehend: kam über die eigene Einladung (QR-Code) und enthält eine ContactNote. */
+    val viaInvite: Boolean = false
 )
 
 class SecureNetworkClient(
@@ -149,10 +151,10 @@ class SecureNetworkClient(
     /**
      * Polls pending encrypted messages from the vServer for a specific recipient ID.
      */
-    suspend fun pollMessages(recipientId: String, passMin: Long = 0L): Result<List<EncryptedMessageEnvelope>> = withContext(Dispatchers.IO) {
+    suspend fun pollMessages(recipientId: String, passMin: Long = 0L, inviteMin: Long = 0L): Result<List<EncryptedMessageEnvelope>> = withContext(Dispatchers.IO) {
         try {
             val request = Request.Builder()
-                .url("$baseUrl/messages/poll?recipientId=$recipientId" + if (passMin > 0L) "&passMin=$passMin" else "")
+                .url("$baseUrl/messages/poll?recipientId=$recipientId" + (if (passMin > 0L) "&passMin=$passMin" else "") + (if (inviteMin > 0L) "&inviteMin=$inviteMin" else ""))
                 .get()
                 .header("Accept", "application/json")
                 .header("User-Agent", "AeroxChat-Android/1.2")

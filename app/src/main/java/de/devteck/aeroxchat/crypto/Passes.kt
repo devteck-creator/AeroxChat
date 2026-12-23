@@ -162,9 +162,9 @@ object Passes {
 
     /** Öffnet die Hülle. Andere Formate kommen unverändert zurück, null: nicht lesbar. */
     fun unwrap(context: Context, env: EncryptedMessageEnvelope): EncryptedMessageEnvelope? {
-        if (!SealedEnvelope.isSealed(env.encryptedPayloadBase64)) return env.copy(anonymous = false, sealedHead = "")
+        if (!SealedEnvelope.isSealed(env.encryptedPayloadBase64)) return env.copy(anonymous = false, sealedHead = "", viaInvite = false)
         return try {
-            val ring = peek(context) ?: return null
+            val ring = peek(context) ?: return Invites.unwrap(context, env)
             val opened = SealedEnvelope.open(env.encryptedPayloadBase64, env.recipientId) { id ->
                 ring.find(id)?.let {
                     SealedEnvelope.Own(MessageCrypto.publicKeyFromX509(it.publicB64), MessageCrypto.privateKeyFromPkcs8(it.privateB64), Base64.getDecoder().decode(it.secretB64))
@@ -179,7 +179,8 @@ object Passes {
                 bodyAt = opened.bodyAt.coerceAtLeast(0)
             ).takeIf { inner.messageId.isNotBlank() && !SealedEnvelope.isSealed(inner.payload) }
         } catch (_: Exception) {
-            null
+            // Nicht an einen Ausweis gerichtet: vielleicht an die Einladung aus dem QR-Code.
+            Invites.unwrap(context, env)
         }
     }
 }

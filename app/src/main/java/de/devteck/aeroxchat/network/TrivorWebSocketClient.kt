@@ -12,7 +12,9 @@ class TrivorWebSocketClient(
     private val onMessageReceived: (EncryptedMessageEnvelope) -> Unit,
     private val onConnected: () -> Unit = {},
     /** Ältester noch gültiger Zustellausweis, 0 = keine Einschränkung. */
-    private val passMin: () -> Long = { 0L }
+    private val passMin: () -> Long = { 0L },
+    /** Älteste noch gültige Einladung, 0 = keine Einschränkung. */
+    private val inviteMin: () -> Long = { 0L }
 ) {
     @Volatile
     var isConnected: Boolean = false
@@ -53,7 +55,8 @@ class TrivorWebSocketClient(
     }
 
     private suspend fun connect() = suspendCancellableCoroutine { continuation ->
-        val wsUrl = "wss://trivor.devteck.de/ws/$trivorId" + passMin().let { if (it > 0L) "?passMin=$it" else "" }
+        val wsUrl = "wss://trivor.devteck.de/ws/$trivorId" +
+            listOf("passMin" to passMin(), "inviteMin" to inviteMin()).filter { it.second > 0L }.joinToString("&") { "${it.first}=${it.second}" }.let { if (it.isEmpty()) "" else "?$it" }
         val request = Request.Builder()
             .url(wsUrl)
             .header("User-Agent", "AeroxChat-Android/1.2")

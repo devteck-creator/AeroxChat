@@ -262,7 +262,9 @@ object LocalStorageManager {
                     passSecretBase64 = obj.optString("passSecretBase64", ""),
                     passSentId = obj.optLong("passSentId", 0L),
                     passSentAt = obj.optLong("passSentAt", 0L),
-                    passAckedId = obj.optLong("passAckedId", 0L)
+                    passAckedId = obj.optLong("passAckedId", 0L),
+                    intro = de.devteck.aeroxchat.model.Intro.fromJson(obj.optString("intro", "")),
+                    restartAsked = obj.optBoolean("restartAsked", false)
                 )
                 if (contact.id != "1" && contact.id != "2") {
                     contactsList.add(contact)
@@ -319,6 +321,8 @@ object LocalStorageManager {
                     put("passSentId", contact.passSentId)
                     put("passSentAt", contact.passSentAt)
                     put("passAckedId", contact.passAckedId)
+                    contact.intro?.let { put("intro", it.toJson()) }
+                    put("restartAsked", contact.restartAsked)
                 }
                 jsonArray.put(obj)
             }
@@ -838,7 +842,8 @@ object LocalStorageManager {
     fun setCapsSentAt(context: Context, contactTrivorId: String, at: Long) =
         saveContacts(context, getContacts(context).map { if (it.trivorId.equals(contactTrivorId, ignoreCase = true)) it.copy(capsSentAt = at) else it })
 
-    private fun updateContact(context: Context, trivorId: String, change: (Contact) -> Contact) {
+    @Synchronized
+    fun updateContact(context: Context, trivorId: String, change: (Contact) -> Contact) {
         val before = getContacts(context)
         val after = before.map { if (it.trivorId.trim().equals(trivorId.trim(), ignoreCase = true)) change(it) else it }
         if (after != before) saveContacts(context, after)
@@ -847,7 +852,8 @@ object LocalStorageManager {
     /** Neuer Zustellausweis eines Kontakts. Ab jetzt gehen Nachrichten an ihn ohne Absenderangabe hinaus. */
     @Synchronized
     fun setPeerPass(context: Context, trivorId: String, p: de.devteck.aeroxchat.crypto.DeliveryPass.Peer) = updateContact(context, trivorId) {
-        it.copy(sealedSender = true, passId = p.id, passSig = p.sigB64, passKeyBase64 = p.publicB64, passSecretBase64 = p.secretB64)
+        it.copy(sealedSender = true, passId = p.id, passSig = p.sigB64, passKeyBase64 = p.publicB64, passSecretBase64 = p.secretB64,
+            intro = it.intro?.takeUnless { i -> i.accepted })
     }
 
     /** Der Server hat den Ausweis [passId] abgelehnt. Ein inzwischen eingetroffener neuer bleibt. */

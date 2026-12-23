@@ -138,6 +138,10 @@ fun ContactsScreen(
     var addNotice by remember { mutableStateOf<Pair<String, String>?>(null) }
     var contactToDelete by remember { mutableStateOf<Contact?>(null) }
     var contactToManage by remember { mutableStateOf<Contact?>(null) }
+    /** Annehmen würde einen vorhandenen Verlauf löschen: erst nachfragen. */
+    var contactToRestart by remember { mutableStateOf<Contact?>(null) }
+    /** Anfrage, die der Server sehen würde, mit Begründung: erst nachfragen. */
+    var openRequest by remember { mutableStateOf<Pair<Contact, String>?>(null) }
 
     val contacts = remember { androidx.compose.runtime.mutableStateListOf<Contact>().also { it.addAll(LocalStorageManager.getContacts(context)) } }
 
@@ -172,6 +176,13 @@ fun ContactsScreen(
                 snapshot.associate { it.trivorId to LocalStorageManager.getChatMessages(context, it.trivorId) },
                 searchQuery
             )
+        }
+    }
+
+    fun acceptContact(contact: Contact) {
+        coroutineScope.launch {
+            val ok = de.devteck.aeroxchat.util.Intros.accept(context, networkClient, uiState.trivorId, contact.trivorId)
+            Toast.makeText(context, if (ok) "Kontaktanfrage bestätigt!" else "Anfrage ungültig. Bitte deinen Kontakt, neu anzufragen.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -292,63 +303,21 @@ fun ContactsScreen(
                             onClick = { onContactClick(contact) },
                             onLongClick = { contactToManage = contact },
                             onConfirm = {
-                                coroutineScope.launch {
-                                    val confirmText = de.devteck.aeroxchat.util.Handshake.CONFIRM
-                                    val confirmEnvelope = EncryptedMessageEnvelope(
-                                        messageId = System.currentTimeMillis().toString(),
-                                        senderId = uiState.trivorId,
-                                        recipientId = contact.trivorId,
-                                        encryptedPayloadBase64 = java.util.Base64.getEncoder().encodeToString(confirmText.toByteArray()),
-                                        ivBase64 = "MOCK_IV",
-                                        signatureBase64 = "MOCK_SIGNATURE"
-                                    )
-                                    de.devteck.aeroxchat.util.Outbox.send(context, networkClient, confirmEnvelope)
-                                }
-                                val updated = contacts.map { c ->
-                                    if (c.trivorId == contact.trivorId) {
-                                        c.copy(isPending = false, profileOwed = true, lastMessage = "Chat gestartet", lastMessageTime = "Gerade eben")
-                                    } else {
-                                        c
-                                    }
-                                }
-                                LocalStorageManager.saveContacts(context, updated)
-                                contacts.clear()
-                                contacts.addAll(LocalStorageManager.getContacts(context))
-                                Toast.makeText(context, "Kontaktanfrage bestätigt!", Toast.LENGTH_SHORT).show()
+                                // Ein früherer Verlauf wird erst nach Rückfrage gelöscht.
+                                if (contact.restartAsked || de.devteck.aeroxchat.util.Intros.hasHistory(context, contact.trivorId)) contactToRestart = contact
+                                else acceptContact(contact)
                             },
                             onReject = {
                                 coroutineScope.launch {
-                                    val rejectEnvelope = EncryptedMessageEnvelope(
-                                        messageId = java.util.UUID.randomUUID().toString(),
-                                        senderId = uiState.trivorId,
-                                        recipientId = contact.trivorId,
-                                        encryptedPayloadBase64 = java.util.Base64.getEncoder().encodeToString("[TRIVOR_REJECTED]".toByteArray()),
-                                        ivBase64 = "MOCK_IV",
-                                        signatureBase64 = "MOCK_SIGNATURE"
-                                    )
-                                    de.devteck.aeroxchat.util.Outbox.send(context, networkClient, rejectEnvelope)
+                                    de.devteck.aeroxchat.util.Intros.reject(context, networkClient, uiState.trivorId, contact.trivorId)
+                                    Toast.makeText(context, "Anfrage abgelehnt.", Toast.LENGTH_SHORT).show()
                                 }
-                                LocalStorageManager.deleteContact(context, contact.trivorId)
-                                contacts.clear()
-                                contacts.addAll(LocalStorageManager.getContacts(context))
-                                Toast.makeText(context, "Anfrage abgelehnt.", Toast.LENGTH_SHORT).show()
                             },
                             onCancel = {
                                 coroutineScope.launch {
-                                    val cancelEnvelope = EncryptedMessageEnvelope(
-                                        messageId = System.currentTimeMillis().toString(),
-                                        senderId = uiState.trivorId,
-                                        recipientId = contact.trivorId,
-                                        encryptedPayloadBase64 = java.util.Base64.getEncoder().encodeToString("[TRIVOR_CANCEL_REQUEST]".toByteArray()),
-                                        ivBase64 = "MOCK_IV",
-                                        signatureBase64 = "MOCK_SIGNATURE"
-                                    )
-                                    de.devteck.aeroxchat.util.Outbox.send(context, networkClient, cancelEnvelope)
+                                    de.devteck.aeroxchat.util.Intros.cancel(context, networkClient, uiState.trivorId, contact.trivorId)
+                                    Toast.makeText(context, "Anfrage abgebrochen.", Toast.LENGTH_SHORT).show()
                                 }
-                                LocalStorageManager.deleteContact(context, contact.trivorId)
-                                contacts.clear()
-                                contacts.addAll(LocalStorageManager.getContacts(context))
-                                Toast.makeText(context, "Anfrage abgebrochen.", Toast.LENGTH_SHORT).show()
                             }
                         )
                     }
@@ -369,7 +338,7 @@ fun ContactsScreen(
     }
 
     /** Eingetippter oder gescannter Kontakt. Als geprüft gilt er nur mit Schlüssel aus einem direkt gescannten Code. */
-    fun addContact(id: String, name: String, keyB64: String, fromCamera: Boolean) {
+    fun addContact(id: String, name: String, keyB64: String, fromCamera: Boolean, invite: String = "") {
         val existing = LocalStorageManager.getContacts(context).firstOrNull { it.trivorId.equals(id, ignoreCase = true) }
         val number = if (keyB64.isNotBlank() && fromCamera) {
             de.devteck.aeroxchat.crypto.SafetyNumber.computeB64(uiState.trivorId, uiState.publicKeyBase64, id, keyB64).orEmpty()
@@ -393,19 +362,15 @@ fun ContactsScreen(
                 }
             }
             is de.devteck.aeroxchat.util.AddContact.Plan.Request -> {
-                LocalStorageManager.addContact(context, plan.contact)
-                coroutineScope.launch {
-                    val envelope = EncryptedMessageEnvelope(
-                        messageId = System.currentTimeMillis().toString(),
-                        senderId = uiState.trivorId,
-                        recipientId = plan.contact.trivorId,
-                        encryptedPayloadBase64 = java.util.Base64.getEncoder().encodeToString(de.devteck.aeroxchat.util.Handshake.REQUEST.toByteArray()),
-                        ivBase64 = "MOCK_IV",
-                        signatureBase64 = "MOCK_SIGNATURE"
-                    )
-                    de.devteck.aeroxchat.util.Outbox.send(context, networkClient, envelope)
-                }
-                addNotice = "Anfrage gesendet" to hint
+                if (de.devteck.aeroxchat.util.Intros.canUse(invite)) coroutineScope.launch {
+                    when (de.devteck.aeroxchat.util.Intros.request(context, networkClient, uiState.trivorId, plan.contact, invite)) {
+                        de.devteck.aeroxchat.util.Intros.Sent.OK -> addNotice = "Anfrage gesendet" to "Der Server kann nicht lesen, von wem sie kommt. $hint"
+                        de.devteck.aeroxchat.util.Intros.Sent.LATER -> addNotice = "Anfrage gespeichert" to "Gerade gibt es keine Verbindung. Die App sendet sie automatisch. $hint"
+                        de.devteck.aeroxchat.util.Intros.Sent.CODE_INVALID -> openRequest = plan.contact to "Dieser QR-Code gilt nicht mehr. Am besten lässt du dir den aktuellen Code im Profil zeigen und scannst ihn neu."
+                    }
+                } else openRequest = plan.contact to
+                    if (keyB64.isBlank()) "Bei einer eingetippten Aerox-ID oder einem sehr alten Code fehlt die Einladung aus dem QR-Code. Scannst du den Code im Profil deines Kontakts, bleibt die Anfrage verborgen."
+                    else "Dieser QR-Code ist abgelaufen oder stammt von einer älteren App-Version. Mit einem aktuellen Code (ab Version 2.2.0) bleibt die Anfrage verborgen."
             }
         }
         contacts.clear()
@@ -419,6 +384,52 @@ fun ContactsScreen(
             title = { Text(title, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium) },
             text = { Text(text, color = AppTextMuted, fontSize = 13.sp) },
             confirmButton = { TextButton(onClick = { addNotice = null }) { Text("OK", color = AppAccent) } }
+        )
+    }
+
+    openRequest?.let { (contact, reason) ->
+        AlertDialog(
+            onDismissRequest = {},
+            containerColor = AppSurface,
+            title = { Text("Anfrage offen senden?", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium) },
+            text = { Text("$reason\n\nDu kannst die Anfrage auch offen senden. Dann sieht der Server, dass sie von dir an ${contact.trivorId} geht. Eure Nachrichten bleiben trotzdem Ende-zu-Ende-verschlüsselt.", color = AppTextMuted, fontSize = 13.sp) },
+            confirmButton = {
+                TextButton(onClick = {
+                    openRequest = null
+                    coroutineScope.launch {
+                        de.devteck.aeroxchat.util.Intros.requestOpenly(context, networkClient, uiState.trivorId, contact)
+                        addNotice = "Anfrage gesendet" to if (contact.verifiedSafetyNumber.isNotBlank()) "Du hast den Schlüssel direkt vom Handy deines Kontakts gescannt. Der Kontakt ist geprüft."
+                            else "Dieser Kontakt ist noch nicht geprüft. Scannt bei Gelegenheit gegenseitig eure QR-Codes, damit sich niemand dazwischenschalten kann."
+                    }
+                }) { Text("Offen senden", color = AppAccent) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    openRequest = null
+                    // Mit einem ungültigen Code wurde der Kontakt schon angelegt.
+                    val saved = LocalStorageManager.getContacts(context).firstOrNull { it.trivorId == contact.trivorId }
+                    if (saved?.isPending == true && saved.intro?.dead == true && saved.intro.peerRef == 0L) de.devteck.aeroxchat.util.Intros.endRequest(context, contact.trivorId)
+                }) { Text("Abbrechen", color = AppTextMuted) }
+            }
+        )
+    }
+
+    contactToRestart?.let { contact ->
+        AlertDialog(
+            onDismissRequest = { contactToRestart = null },
+            containerColor = AppSurface,
+            title = { Text("Chat neu beginnen?", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium) },
+            text = {
+                Text(
+                    "${contact.name} hat dir eine neue Kontaktanfrage geschickt. Nimmst du sie an, wird euer bisheriger Verlauf auf diesem Handy mit allen Fotos und Videos gelöscht. " +
+                        "Kommt dir die Anfrage seltsam vor, lehne sie ab. Dann bleibt der Verlauf erhalten.",
+                    color = AppTextMuted, fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { contactToRestart = null; acceptContact(contact) }) { Text("Löschen und annehmen", color = AppError) }
+            },
+            dismissButton = { TextButton(onClick = { contactToRestart = null }) { Text("Abbrechen", color = AppTextMuted) } }
         )
     }
 
@@ -442,7 +453,7 @@ fun ContactsScreen(
             onQrScanned = { result, fromCamera ->
                 showScannerDialog = false
                 when (result) {
-                    is de.devteck.aeroxchat.crypto.ContactQr.Result.Full -> addContact(result.id, result.name, result.keyB64, fromCamera)
+                    is de.devteck.aeroxchat.crypto.ContactQr.Result.Full -> addContact(result.id, result.name, result.keyB64, fromCamera, result.invite)
                     is de.devteck.aeroxchat.crypto.ContactQr.Result.IdOnly -> addContact(result.id, result.name, "", fromCamera)
                     de.devteck.aeroxchat.crypto.ContactQr.Result.KeyMismatch ->
                         addNotice = "QR-Code nicht vertrauenswürdig" to "Der Schlüssel in diesem Code gehört nicht zu der Aerox-ID. Der Kontakt wurde nicht hinzugefügt. Lass dir den Code direkt auf dem Handy deines Kontakts zeigen."
@@ -529,6 +540,14 @@ fun ContactsScreen(
                         val targetId = contact.trivorId
                         contactToDelete = null
                         coroutineScope.launch {
+                            if (contact.isPending) {
+                                // Noch kein Kontakt: Statt „entfernt“ geht Ablehnung oder Abbruch hinaus.
+                                if (contact.lastMessage.startsWith("Warte")) de.devteck.aeroxchat.util.Intros.cancel(context, networkClient, uiState.trivorId, targetId)
+                                else de.devteck.aeroxchat.util.Intros.reject(context, networkClient, uiState.trivorId, targetId)
+                                LocalStorageManager.deleteContact(context, targetId)
+                                Toast.makeText(context, "Kontakt gelöscht.", Toast.LENGTH_SHORT).show()
+                                return@launch
+                            }
                             val deleteEnvelope = EncryptedMessageEnvelope(
                                 messageId = System.currentTimeMillis().toString(),
                                 senderId = uiState.trivorId,
@@ -754,7 +773,7 @@ fun ContactItem(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = contact.lastMessage,
+                            text = if (contact.restartAsked) "Möchte den Chat neu beginnen" else contact.lastMessage,
                             fontSize = 13.5.sp,
                             color = AppTextMuted,
                             maxLines = 1,
@@ -764,10 +783,10 @@ fun ContactItem(
 
                     }
 
-                    if (contact.isPending) {
+                    if (contact.isPending || contact.restartAsked) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (contact.lastMessage.startsWith("Warte")) {
+                            if (contact.isPending && contact.lastMessage.startsWith("Warte")) {
                                 OutlinedButton(
                                     onClick = onCancel,
                                     shape = RoundedCornerShape(12.dp),

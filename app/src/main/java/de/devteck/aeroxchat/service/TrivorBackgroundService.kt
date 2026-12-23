@@ -101,7 +101,8 @@ class TrivorBackgroundService : Service() {
                     reconnected = true
                     outboxNow.trySend(Unit)
                 },
-                passMin = { Passes.minimum(applicationContext) }
+                passMin = { Passes.minimum(applicationContext) },
+                inviteMin = { de.devteck.aeroxchat.crypto.Invites.minimum(applicationContext) }
             ).apply { start() }
         }
 
@@ -118,7 +119,7 @@ class TrivorBackgroundService : Service() {
                 if (now - lastPoll >= interval && working.get() == 0) {
                     lastPoll = now
                     try {
-                        networkClient.pollMessages(trivorId, Passes.minimum(applicationContext)).onSuccess { envelopes ->
+                        networkClient.pollMessages(trivorId, Passes.minimum(applicationContext), de.devteck.aeroxchat.crypto.Invites.minimum(applicationContext)).onSuccess { envelopes ->
                             envelopes.forEach { env -> processEnvelope(env) }
                         }
                     } catch (_: Exception) {}
@@ -146,6 +147,7 @@ class TrivorBackgroundService : Service() {
                         try { de.devteck.aeroxchat.crypto.E2ee.announceIfDue(applicationContext, networkClient, trivorId) } catch (_: Exception) {}
                     }
                     try { if (!Vault.isLocked(applicationContext.filesDir)) Passes.distribute(applicationContext, networkClient, trivorId) } catch (_: Exception) {}
+                    try { if (!Vault.isLocked(applicationContext.filesDir)) de.devteck.aeroxchat.util.Intros.tick(applicationContext, networkClient, trivorId) } catch (_: Exception) {}
                     if (System.currentTimeMillis() - lastPurge >= 3_000L) {
                         lastPurge = System.currentTimeMillis()
                         try { LocalStorageManager.purgeExpiredMessages(applicationContext) } catch (_: Exception) {}
@@ -213,6 +215,10 @@ class TrivorBackgroundService : Service() {
     /** Gesperrt ist der Inhalt nicht lesbar, nur der Absender steht auf dem Umschlag. */
     private fun notifyWhileLocked(rawEnv: EncryptedMessageEnvelope) {
         val env = Passes.unwrap(applicationContext, rawEnv) ?: return
+        if (env.viaInvite) {
+            de.devteck.aeroxchat.util.Intros.noticeWhileLocked(applicationContext, env)?.let { NotificationHelper.showSecureNotification(applicationContext, it) }
+            return
+        }
         if (env.msgType == de.devteck.aeroxchat.util.Delivery.MSG_TYPE) return // nur eine Empfangsbestätigung
         val kind = de.devteck.aeroxchat.crypto.E2ee.kindOfPlainPayload(env.encryptedPayloadBase64)
         if (kind == de.devteck.aeroxchat.crypto.E2ee.Kind.KEYS || kind == de.devteck.aeroxchat.crypto.E2ee.Kind.KEYREQ) return
@@ -247,6 +253,9 @@ class TrivorBackgroundService : Service() {
         val b64 = java.util.Base64.getEncoder().encodeToString(text.toByteArray(Charsets.UTF_8))
         serviceScope.launch {
             delay(delayMs)
+            // Inzwischen entfernt: Ohne seinen Ausweis ginge die Mitteilung offen hinaus, und er braucht sie nicht mehr.
+            val still = LocalStorageManager.getContacts(applicationContext).firstOrNull { it.trivorId.trim().equals(to.trim(), ignoreCase = true) }
+            if (still == null || still.removedByPeer) return@launch
             de.devteck.aeroxchat.util.Outbox.send(
                 applicationContext, networkClient,
                 EncryptedMessageEnvelope(
@@ -264,12 +273,28 @@ class TrivorBackgroundService : Service() {
 
     private fun handleEnvelope(received: EncryptedMessageEnvelope) {
         val rawEnv = Passes.unwrap(applicationContext, received) ?: return
+        if (rawEnv.viaInvite) return handleIntro(rawEnv)
         try {
             openAndApply(rawEnv)
         } catch (_: OutOfMemoryError) {
             // Nicht abstürzen. Ohne Bestätigung sendet der Kontakt sie erneut, sie darf dann nicht als doppelt gelten.
             seenMessages.remove("id:${rawEnv.senderId}:${rawEnv.messageId}")
             android.util.Log.e("Empfang", "Speicher zu knapp, Nachricht wird erneut erwartet")
+        }
+    }
+
+    /** Anfrage, Annahme, Ablehnung oder Abbruch ohne lesbare Absenderangabe. */
+    private fun handleIntro(env: EncryptedMessageEnvelope) {
+        val r = de.devteck.aeroxchat.util.Intros.incoming(applicationContext, networkClient, env) { block ->
+            serviceScope.launch { try { block() } catch (_: Exception) {} }
+        }
+        r.message?.let { openAndApply(it) }
+        if (r.passAgain) Passes.resend(applicationContext, env.senderId)
+        r.notify?.let { NotificationHelper.showSecureNotification(applicationContext, it) }
+        if (r.activated) serviceScope.launch { de.devteck.aeroxchat.util.Handshake.sendProfile(applicationContext, networkClient, env.recipientId, env.senderId) }
+        if (r.sendNow) {
+            forceOutbox = true
+            outboxNow.trySend(Unit)
         }
     }
 
@@ -289,7 +314,7 @@ class TrivorBackgroundService : Service() {
         val opened = de.devteck.aeroxchat.crypto.E2ee.openIncoming(
             applicationContext, deduped, knownContact,
             onNeedKeys = { serviceScope.launch {
-                de.devteck.aeroxchat.crypto.E2ee.requestKeys(networkClient, deduped.recipientId, deduped.senderId)
+                de.devteck.aeroxchat.crypto.E2ee.requestKeys(applicationContext, networkClient, deduped.recipientId, deduped.senderId)
                 // Kann der Absender uns nicht mehr erreichen (alter Schlüssel gelöscht), bekommt er den aktuellen.
                 if (knownContact != null && !knownContact.isPending) de.devteck.aeroxchat.crypto.E2ee.offerKeys(applicationContext, networkClient, deduped.recipientId, deduped.senderId)
             } },
@@ -421,11 +446,22 @@ class TrivorBackgroundService : Service() {
         }
 
         if (decodedText.startsWith("[TRIVOR_REQUEST")) {
+            // Eine Anfrage ist nicht bewiesen und löscht nichts. Der Chat beginnt erst neu, wenn du sie annimmst.
+            when (de.devteck.aeroxchat.util.Intros.decideOpenRequest(contact, de.devteck.aeroxchat.util.Intros.waiting(existingContacts))) {
+                de.devteck.aeroxchat.util.Intros.OpenRequest.IGNORE -> return
+                de.devteck.aeroxchat.util.Intros.OpenRequest.ASK_RESTART -> {
+                    LocalStorageManager.updateContact(applicationContext, env.senderId) { it.copy(restartAsked = true, intro = null) }
+                    NotificationHelper.showSecureNotification(applicationContext, "Neue Kontaktanfrage")
+                    return
+                }
+                de.devteck.aeroxchat.util.Intros.OpenRequest.ASK -> Unit
+            }
             val inner = decodedText.removeSurrounding("[", "]")
             val payload = inner.removePrefix("TRIVOR_REQUEST:")
             val firstColon = payload.indexOf(':')
             val reqName = if (firstColon != -1) payload.substring(0, firstColon).ifBlank { "Kontakt ${env.senderId}" } else "Kontakt ${env.senderId}"
-            val avatarB64 = if (firstColon != -1) payload.substring(firstColon + 1).trim() else ""
+            // Name und Bild eines schon bekannten Kontakts ändert eine unbewiesene Anfrage nicht.
+            val avatarB64 = if (firstColon != -1 && contact == null) payload.substring(firstColon + 1).trim() else ""
 
             var savedAvatarPath: String? = null
             if (avatarB64.isNotBlank()) {
@@ -437,8 +473,6 @@ class TrivorBackgroundService : Service() {
                     savedAvatarPath = avatarFile.absolutePath
                 } catch (_: Exception) {}
             }
-
-            LocalStorageManager.clearChatCompletely(applicationContext, env.senderId)
 
             val currentContactsList = LocalStorageManager.getContacts(applicationContext).toMutableList()
             val existingIdx = currentContactsList.indexOfFirst { it.trivorId == env.senderId }
@@ -458,8 +492,8 @@ class TrivorBackgroundService : Service() {
             } else {
                 val oldC = currentContactsList[existingIdx]
                 currentContactsList[existingIdx] = oldC.copy(
-                    name = if (reqName == "Kontakt ${env.senderId}") oldC.name else reqName,
                     isPending = true,
+                    isVerified = true,
                     removedByPeer = false,
                     // Er fängt neu an, sein alter Ausweis gilt nicht mehr.
                     sealedSender = false, passId = 0L, passSentId = 0L, passSentAt = 0L, passAckedId = 0L,
@@ -519,7 +553,10 @@ class TrivorBackgroundService : Service() {
             // Jetzt ist die Anfrage angenommen: eigenes Profil verschlüsselt nachreichen.
             serviceScope.launch { de.devteck.aeroxchat.util.Handshake.sendProfile(applicationContext, networkClient, env.recipientId, env.senderId) }
         } else if (decodedText.startsWith("[TRIVOR_CANCEL_REQUEST")) {
-            LocalStorageManager.deleteContact(applicationContext, env.senderId)
+            // Nur eine offene Anfrage lässt sich zurückziehen. Ein bestehender Chat bleibt.
+            if (contact != null && (contact.isPending || contact.restartAsked || contact.publicKeyBase64.isBlank())) {
+                de.devteck.aeroxchat.util.Intros.endRequest(applicationContext, contact.trivorId)
+            }
         } else if (decodedText.startsWith("[TRIVOR_CONTACT_DELETED")) {
             val deleteNotice = "⚠️ Dieser Kontakt hat dich entfernt. Du kannst nur noch den Kontakt löschen."
             val systemMsg = ChatMessage(
@@ -581,7 +618,7 @@ class TrivorBackgroundService : Service() {
                 LocalStorageManager.saveContacts(applicationContext, updated)
             }
         } else if (decodedText.startsWith("[TRIVOR_REJECTED")) {
-            LocalStorageManager.deleteContact(applicationContext, env.senderId)
+            if (de.devteck.aeroxchat.util.Handshake.acceptsConfirm(contact)) de.devteck.aeroxchat.util.Intros.endRequest(applicationContext, contact!!.trivorId)
         } else if (decodedText.startsWith("[TRIVOR_MSG_EDITED:")) {
             val inner = decodedText.removeSurrounding("[", "]")
             val payload = inner.removePrefix("TRIVOR_MSG_EDITED:")

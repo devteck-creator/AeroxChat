@@ -10,14 +10,16 @@ import java.util.Base64
  * Die Aerox-ID allein ist nur 48 Bit lang. Mit viel Rechenleistung lässt sich ein zweiter Schlüssel mit derselben ID
  * finden. Deshalb steht der ganze Schlüssel im Code: Wer ihn scannt, akzeptiert danach nur noch genau diesen.
  *
+ * Dazu kommt ab 2.2.0 die [Invitation] ("i"). Ältere App-Versionen lesen den Code trotzdem und überspringen sie.
+ *
  * Das Format {"id":...,"key":...} lesen auch ältere App-Versionen. Reine Funktionen, per Unit-Test geprüft.
  */
 object ContactQr {
     private val ID = Regex("AER-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}")
 
     sealed class Result {
-        /** ID und dazu passender Schlüssel. */
-        data class Full(val id: String, val name: String, val keyB64: String) : Result()
+        /** ID und dazu passender Schlüssel. [invite]: Einladung in Kurzform, leer bei älteren Codes oder wenn sie nicht stimmt. */
+        data class Full(val id: String, val name: String, val keyB64: String, val invite: String = "") : Result()
 
         /** Code einer älteren App-Version: nur die ID, der Schlüssel kommt später über den Server. */
         data class IdOnly(val id: String, val name: String) : Result()
@@ -29,7 +31,8 @@ object ContactQr {
     }
 
     // Von Hand gebaut: JSONObject würde "/" im Schlüssel maskieren und den Code unnötig vergrößern.
-    fun encode(id: String, keyB64: String): String = "{\"id\":\"$id\",\"key\":\"$keyB64\"}"
+    fun encode(id: String, keyB64: String, invite: String = ""): String =
+        "{\"id\":\"$id\",\"key\":\"$keyB64\"" + (if (invite.isEmpty()) "" else ",\"i\":\"$invite\"") + "}"
 
     fun parse(text: String): Result {
         val raw = text.trim()
@@ -47,7 +50,10 @@ object ContactQr {
             val der = Base64.getDecoder().decode(key)
             val pub = MessageCrypto.publicKeyFromX509(key) as ECPublicKey
             if (pub.params.curve.field.fieldSize != 256 || AeroxId.fromPublicKeyBytes(der) != id) Result.KeyMismatch
-            else Result.Full(id, name, Base64.getEncoder().encodeToString(der))
+            else Base64.getEncoder().encodeToString(der).let { k ->
+                val invite = json.optString("i", "")
+                Result.Full(id, name, k, if (Invitation.parse(invite, id, k) != null) invite else "")
+            }
         } catch (_: Exception) {
             Result.KeyMismatch
         }

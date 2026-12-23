@@ -11,6 +11,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -94,6 +95,7 @@ fun ProfileScreen(
 
     var nameInput by remember(uiState.displayName) { mutableStateOf(uiState.displayName) }
     var showQrDialog by remember { mutableStateOf(false) }
+    var showNewQrConfirm by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var pinTick by remember { mutableStateOf(0) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
@@ -314,7 +316,7 @@ fun ProfileScreen(
                                     Text("ID kopieren", color = MaterialTheme.colorScheme.onSurface)
                                 }
                                 Button(
-                                    onClick = { showQrDialog = true },
+                                    onClick = { viewModel.refreshQr(); showQrDialog = true },
                                     colors = ButtonDefaults.buttonColors(containerColor = AppAccentFill),
                                     modifier = Modifier.weight(1f)
                                 ) {
@@ -383,23 +385,28 @@ fun ProfileScreen(
     }
 
     if (showQrDialog) {
+        FullBrightness()
         AlertDialog(
             onDismissRequest = { showQrDialog = false },
+            // Fast die ganze Breite: Je größer der Code, desto schneller wird er erkannt.
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+            modifier = Modifier.fillMaxWidth(0.96f),
             containerColor = AppSurface,
             title = {
                 Text(text = "Dein Öffentlicher QR-Code", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
             },
             text = {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     uiState.qrCodeBitmap?.let { bitmap ->
                         Box(
                             modifier = Modifier
-                                .size(260.dp)
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(AppSurfaceVariant)
+                                .background(androidx.compose.ui.graphics.Color.White)
                                 .padding(8.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -412,11 +419,12 @@ fun ProfileScreen(
                     }
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = "Lass diesen Code von Kontakten scannen. Er enthält deine Aerox-ID und deinen vollständigen Schlüssel. Wer ihn direkt von deinem Handy scannt, hat dich damit geprüft.",
+                        text = "Lass diesen Code von Kontakten scannen. Er enthält deine Aerox-ID, deinen vollständigen Schlüssel und eine Einladung, mit der dich jemand verborgen anfragen kann. Wer ihn direkt von deinem Handy scannt, hat dich damit geprüft. Die Einladung gilt höchstens 30 Tage, die App erneuert sie von selbst.",
                         fontSize = 12.sp,
                         color = AppTextMuted,
                         textAlign = TextAlign.Center
                     )
+                    TextButton(onClick = { showNewQrConfirm = true }) { Text("Neuen QR-Code erstellen", color = AppAccent) }
                 }
             },
             confirmButton = {
@@ -427,6 +435,30 @@ fun ProfileScreen(
                     Text("Schließen", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
                 }
             }
+        )
+    }
+
+    if (showNewQrConfirm) {
+        AlertDialog(
+            onDismissRequest = { showNewQrConfirm = false },
+            containerColor = AppSurface,
+            title = { Text("Neuen QR-Code erstellen?", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Mit deinem bisherigen Code kann dich danach niemand mehr verborgen anfragen, auch nicht mit Fotos oder Ausdrucken davon. Deine Kontakte und Chats bleiben unverändert. " +
+                        "Deine Aerox-ID bleibt gleich: Wer sie kennt, kann dir weiterhin eine offene Anfrage schicken.",
+                    color = AppTextMuted, fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showNewQrConfirm = false
+                    viewModel.refreshQr(replace = true) { ok ->
+                        Toast.makeText(context, if (ok) "Neuer QR-Code erstellt" else "Das hat nicht geklappt", Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text("Erstellen", color = AppAccent) }
+            },
+            dismissButton = { TextButton(onClick = { showNewQrConfirm = false }) { Text("Abbrechen", color = AppTextMuted) } }
         )
     }
 
@@ -662,5 +694,19 @@ fun ProfileScreen(
                 Toast.makeText(context, "Profilbild aktualisiert!", Toast.LENGTH_SHORT).show()
             }
         )
+    }
+}
+
+/** Volle Bildschirmhelligkeit, solange der QR-Code zu sehen ist. Danach gilt wieder die Einstellung des Handys. */
+@Composable
+private fun FullBrightness() {
+    val context = LocalContext.current
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        var c: android.content.Context? = context
+        while (c is android.content.ContextWrapper && c !is android.app.Activity) c = c.baseContext
+        val window = (c as? android.app.Activity)?.window
+        fun set(value: Float) { window?.let { w -> w.attributes = w.attributes.also { it.screenBrightness = value } } }
+        set(1f)
+        onDispose { set(android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) }
     }
 }

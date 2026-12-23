@@ -43,10 +43,11 @@ object SealedEnvelope {
 
     fun isSealed(payload: String): Boolean = payload.startsWith(PREFIX)
 
-    fun seal(inner: Inner, bodyB64: String, recipientId: String, keyId: Long, key: PublicKey, secret: ByteArray): String {
+    /** [minPlain]: Mindestgröße der verschlüsselten Kopfdaten. */
+    fun seal(inner: Inner, bodyB64: String, recipientId: String, keyId: Long, key: PublicKey, secret: ByteArray, minPlain: Int = MIN_PLAIN): String {
         val fields = listOf(inner.senderId, inner.messageId, inner.msgType, inner.payload).map { it.toByteArray(Charsets.UTF_8) }
         val used = fields.sumOf { 4 + it.size }
-        val plain = ByteBuffer.allocate(maxOf(MIN_PLAIN, PaddedBody.paddedSize(used)))
+        val plain = ByteBuffer.allocate(maxOf(minPlain, PaddedBody.paddedSize(used)))
         fields.forEach { plain.putInt(it.size).put(it) }
 
         val eph: KeyPair = MessageCrypto.generateEncryptionKeyPair()

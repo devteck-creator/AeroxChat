@@ -10,7 +10,7 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 object QrCodeGenerator {
 
     /**
-     * Generates an Android Bitmap QR code from text input.
+     * Generates an Android Bitmap QR code from text input. Nur ASCII: Eine Angabe des Zeichensatzes würde den Code vergrößern.
      */
     fun generateQrCode(
         content: String,
@@ -23,7 +23,6 @@ object QrCodeGenerator {
 
         return try {
             val hints = mapOf(
-                EncodeHintType.CHARACTER_SET to "UTF-8",
                 EncodeHintType.ERROR_CORRECTION to errorCorrection,
                 EncodeHintType.MARGIN to 1
             )

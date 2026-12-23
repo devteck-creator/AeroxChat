@@ -196,16 +196,7 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
         val loginCode = generateLoginCode(keyPair)
         val pubKeyBase64 = CryptoManager.getPublicKeyBase64(keyPair.`public`)
 
-        val qrBitmap = withContext(Dispatchers.Default) {
-            QrCodeGenerator.generateQrCode(
-                content = de.devteck.aeroxchat.crypto.ContactQr.encode(trivorId, pubKeyBase64),
-                sizePx = 900,
-                foregroundColor = android.graphics.Color.WHITE,
-                backgroundColor = 0xFF1E1E1E.toInt(),
-                // Mit dem Schlüssel steht mehr im Code: mittlere Fehlerkorrektur hält die Kästchen groß genug.
-                errorCorrection = com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.M
-            )
-        }
+        val qrBitmap = drawQr(trivorId, pubKeyBase64)
 
         _uiState.update {
             it.copy(
@@ -219,6 +210,32 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
                 isRegistered = isRegisteredState,
                 isLoggedIn = isLoggedInState
             )
+        }
+    }
+
+    private suspend fun drawQr(trivorId: String, pubKeyBase64: String): Bitmap? = withContext(Dispatchers.IO) {
+        QrCodeGenerator.generateQrCode(
+            content = de.devteck.aeroxchat.crypto.ContactQr.encode(trivorId, pubKeyBase64, de.devteck.aeroxchat.crypto.Invites.current(getApplication())),
+            sizePx = 900,
+            // Dunkel auf weiß erkennen Kameras deutlich schneller als umgekehrt.
+            foregroundColor = android.graphics.Color.BLACK,
+            backgroundColor = android.graphics.Color.WHITE,
+            // Mit Schlüssel und Einladung steht viel im Code: Auf einem Bildschirm zählen große Kästchen mehr als Fehlerkorrektur.
+            errorCorrection = com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.L
+        )
+    }
+
+    /** Zeichnet den QR-Code mit der aktuellen Einladung neu. [replace]: Alle bisherigen Codes gelten danach nicht mehr. */
+    fun refreshQr(replace: Boolean = false, onDone: (Boolean) -> Unit = {}) {
+        val state = _uiState.value
+        if (state.trivorId.isBlank()) return
+        viewModelScope.launch {
+            val ok = !replace || withContext(Dispatchers.IO) {
+                try { de.devteck.aeroxchat.crypto.Invites.revoke(getApplication()); true } catch (_: Exception) { false }
+            }
+            val qr = drawQr(state.trivorId, state.publicKeyBase64)
+            _uiState.update { if (it.trivorId == state.trivorId) it.copy(qrCodeBitmap = qr) else it }
+            onDone(ok)
         }
     }
 

@@ -47,5 +47,9 @@ data class Contact(
     /** Welchen eigenen Ausweis der Kontakt zuletzt bekommen und bestätigt hat. */
     val passSentId: Long = 0L,
     val passSentAt: Long = 0L,
-    val passAckedId: Long = 0L
+    val passAckedId: Long = 0L,
+    /** Laufende Kontaktaufnahme ohne lesbare Absenderangabe. */
+    val intro: Intro? = null,
+    /** Dieser bestehende Kontakt hat eine neue Anfrage geschickt. Bis zur Annahme bleibt alles, wie es ist. */
+    val restartAsked: Boolean = false
 )

@@ -37,16 +37,46 @@ Eine Nachricht enthält für den Server keinen Absender mehr. Er sieht Empfänge
 Der Geheimwert kommt nur über AX5 (mit ML-KEM) zu den Kontakten. Fällt ECDH einmal durch Quantencomputer, kann der
 Serverbetreiber die Hülle trotzdem nicht öffnen, außer ein Kontakt des Empfängers hilft ihm.
 
+## Verborgene Kontaktaufnahme (ab 2.2.0)
+
+Der QR-Code enthält neben ID und Schlüssel eine **Einladung** (`"i"`): `<Nummer, Basis 36>.<Base64 aus Signatur(64) | Umschlagschlüssel(33) |
+Geheimwert(16)>`. Ältere Versionen überspringen das Feld.
+
+- Kopfzeile: `2.<öffentlicher Schlüssel>.<Nummer>.<Signatur>`, signierter Text `AEROX-INVITE-v1\n<Aerox-ID>\n<Nummer>`
+- Der Server lässt damit nur kleine Nachrichten zu (16 KB) und höchstens 50 wartende je Empfänger
+- Neu alle 7 Tage, benutzbar 30 Tage (Server: 31), privater Schlüssel wird nach 38 Tagen gelöscht
+- „Neuen QR-Code erstellen“ löscht alle alten Schlüssel sofort und nennt dem Server die älteste gültige Nummer (`inviteMin`)
+
+Alle Nachrichten stecken in einer AX6-Hülle mit immer 8 KB Kopfdaten und sehen für den Server gleich aus. Inhalt: `"AXC1." + Base64(Signatur) + "." + JSON`,
+unterschrieben mit der Aerox-Identität über `AEROX-CONTACT-v1\n<Empfänger>\n<JSON>`.
+
+1. **REQUEST** A → B: Schlüssel von A, Name, Empfangsschlüssel, AX5-Startpaket, aktuelle Einladung von A, Zufallszahl `ref`
+2. **ACCEPT** B → A: AX5-Nachricht mit dem Zustellausweis von B, bezogen auf `ref`. Danach schickt A Profil und eigenen Ausweis.
+3. **REJECT** B → A oder **CANCEL** A → B, bezogen auf `ref`
+
+Anfrage und Annahme werden nach 10 Minuten, 1 Stunde, 6 Stunden und dann täglich wiederholt, bis eine Antwort da ist. Beantwortete Anfragen merkt sich
+die App, bis der Schlüssel zum Öffnen gelöscht ist. Erneut eingespielte bewirken nichts. Bis der Ausweis da ist, warten Nachrichten, die App fragt nicht offen nach.
+
+A legt absichtlich den allgemeinen Code bei und keine Einladung nur für B. An deren Nummer könnte der Server Anfrage und Antwort verbinden.
+
+Fehlt eine gültige Einladung (ID eingetippt, alter Code), fragt die App, ob die Anfrage offen gesendet werden soll. Sie weicht nie still aus.
+
+**Eine Anfrage löscht nichts.** Kommt sie von einem bestehenden Kontakt, läuft der Chat weiter, bis der Nutzer sie annimmt und das Löschen des
+Verlaufs bestätigt. Ablehnung und Abbruch beenden nur die passende Anfrage, ein früherer Verlauf bleibt lesbar.
+
 ## Regeln für den Empfang ohne Absenderangabe
 
-Angenommen werden nur AX2 bis AX5 und unterschriebene Schlüssel (`KEYS3`) von bestätigten Kontakten. Anfragen, Bestätigungen und alle
+Mit dem Zustellausweis angenommen werden nur AX2 bis AX5 und unterschriebene Schlüssel (`KEYS3`) von bestätigten Kontakten. Anfragen, Bestätigungen und alle
 anderen offenen Steuernachrichten werden verworfen. Ist etwas nicht lesbar, erscheint kein Hinweis im Chat des angeblichen Absenders.
 
 ## Grenzen
 
 - **IP-Adresse:** Der Server sieht sie bei jeder Verbindung. Wer ihn manipuliert, kann sie mit der angemeldeten Verbindung
   desselben Handys vergleichen und den Absender oft erraten. Dagegen hilft nur ein unabhängiger Zwischenserver oder Tor.
-- **Kontaktaufnahme:** Anfrage, Annahme, erster Schlüsselaustausch und die Verteilung des ersten Ausweises laufen angemeldet.
+- **Kontaktaufnahme:** Ohne gültige Einladung laufen Anfrage, Annahme, erster Schlüsselaustausch und die Verteilung des ersten Ausweises
+  angemeldet. Mit Einladung sieht der Server, dass jemand angefragt wird, aber nicht von wem. Beim Scannen sind beide Handys oft im selben WLAN:
+  Dann lässt sich die Anfrage über die IP-Adresse leicht zuordnen.
+- **QR-Code ist kein Geheimnis:** Wer ihn hat, kann Anfragen schicken und den Namen darin frei wählen. Bewiesen ist nur die Aerox-ID.
 - **Erzwungene Nachfrage:** Lehnt ein manipulierter Server gültige Ausweise ab, verraten die Nachfragen, welche Kontakte es gibt.
   Nachrichten gehen trotzdem nicht offen hinaus.
 - **Zeitmuster:** Bestätigungen kommen 2 bis 15 Sekunden verzögert, Schlüssel und Ausweise mit zufälligen Pausen. Ein

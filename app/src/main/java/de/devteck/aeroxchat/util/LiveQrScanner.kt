@@ -35,11 +35,49 @@ import androidx.lifecycle.LifecycleOwner
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
+import com.google.zxing.LuminanceSource
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+
+/** Welche Ausschnitte eines Kamerabilds nacheinander gelesen werden. Reine Funktion, per Unit-Test geprüft. */
+internal object QrFrame {
+    /**
+     * Immer nur die quadratische Mitte. Scharf und in halber Größe: Das zweite hilft, wenn das Bild unscharf ist.
+     * Hell auf dunkel gezeichnete Codes (App bis 2.1.0) kommen bei jedem zweiten Bild dazu.
+     */
+    fun sources(data: ByteArray, rowStride: Int, width: Int, height: Int, frame: Int): Sequence<LuminanceSource> = sequence {
+        val side = minOf(width, height)
+        val left = (width - side) / 2
+        val top = (height - side) / 2
+        val full = PlanarYUVLuminanceSource(data, rowStride, height, left, top, side, side, false)
+        yield(full)
+        val half = half(data, rowStride, left, top, side)
+        yield(half)
+        if (frame % 2 == 1) {
+            yield(full.invert())
+            yield(half.invert())
+        }
+    }
+
+    private fun half(data: ByteArray, rowStride: Int, left: Int, top: Int, side: Int): LuminanceSource {
+        val n = side / 2
+        val out = ByteArray(n * n)
+        for (y in 0 until n) {
+            var i = (top + 2 * y) * rowStride + left
+            val o = y * n
+            for (x in 0 until n) {
+                val sum = (data[i].toInt() and 0xFF) + (data[i + 1].toInt() and 0xFF) +
+                    (data[i + rowStride].toInt() and 0xFF) + (data[i + rowStride + 1].toInt() and 0xFF)
+                out[o + x] = (sum / 4).toByte()
+                i += 2
+            }
+        }
+        return PlanarYUVLuminanceSource(out, n, n, 0, 0, n, n, false)
+    }
+}
 
 /** Liest QR-Codes aus dem Helligkeitsbild (Y-Ebene) einer Kameraaufnahme. */
 private class QrAnalyzer(private val onText: (String) -> Unit) : ImageAnalysis.Analyzer {
@@ -49,6 +87,14 @@ private class QrAnalyzer(private val onText: (String) -> Unit) : ImageAnalysis.A
         DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)
     )
     private val done = AtomicBoolean(false)
+    private var frame = 0
+
+    private fun read(source: LuminanceSource): String? = try {
+        reader.reset()
+        reader.decode(BinaryBitmap(HybridBinarizer(source)), hints).text
+    } catch (_: Exception) {
+        null
+    }
 
     override fun analyze(image: ImageProxy) {
         try {
@@ -58,15 +104,7 @@ private class QrAnalyzer(private val onText: (String) -> Unit) : ImageAnalysis.A
             val rowStride = plane.rowStride
             val data = ByteArray(buffer.remaining())
             buffer.get(data)
-            val source = PlanarYUVLuminanceSource(data, rowStride, image.height, 0, 0, image.width, image.height, false)
-            // Erst normal, dann invertiert: der eigene QR-Code ist hell auf dunkel gezeichnet.
-            val result = try {
-                reader.decode(BinaryBitmap(HybridBinarizer(source)), hints)
-            } catch (_: Exception) {
-                reader.reset()
-                reader.decode(BinaryBitmap(HybridBinarizer(source.invert())), hints)
-            }
-            val text = result.text
+            val text = QrFrame.sources(data, rowStride, image.width, image.height, frame++).firstNotNullOfOrNull { read(it) }
             if (!text.isNullOrBlank() && done.compareAndSet(false, true)) onText(text)
         } catch (_: Exception) {
             // Kein Code im Bild: weiter mit dem nächsten Bild.
@@ -104,7 +142,7 @@ fun LiveQrScanner(hint: String, onText: (String) -> Unit, onClose: () -> Unit) {
                                     androidx.camera.core.resolutionselector.ResolutionSelector.Builder()
                                         .setResolutionStrategy(
                                             androidx.camera.core.resolutionselector.ResolutionStrategy(
-                                                android.util.Size(1280, 720),
+                                                android.util.Size(1920, 1080),
                                                 androidx.camera.core.resolutionselector.ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
                                             )
                                         ).build()
