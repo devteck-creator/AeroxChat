@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import de.devteck.aeroxchat.ui.onboarding.OnboardingViewModel
 import de.devteck.aeroxchat.ui.theme.AppBorder
 import de.devteck.aeroxchat.ui.theme.AppAccentFill
@@ -96,6 +97,8 @@ fun ProfileScreen(
     var nameInput by remember(uiState.displayName) { mutableStateOf(uiState.displayName) }
     var showQrDialog by remember { mutableStateOf(false) }
     var showNewQrConfirm by remember { mutableStateOf(false) }
+    var showShareInvite by remember { mutableStateOf(false) }
+    val shareScope = androidx.compose.runtime.rememberCoroutineScope()
     var showSettingsDialog by remember { mutableStateOf(false) }
     var pinTick by remember { mutableStateOf(0) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
@@ -424,6 +427,7 @@ fun ProfileScreen(
                         color = AppTextMuted,
                         textAlign = TextAlign.Center
                     )
+                    TextButton(onClick = { showShareInvite = true }) { Text("Einladung teilen", color = AppAccent) }
                     TextButton(onClick = { showNewQrConfirm = true }) { Text("Neuen QR-Code erstellen", color = AppAccent) }
                 }
             },
@@ -438,6 +442,32 @@ fun ProfileScreen(
         )
     }
 
+    if (showShareInvite) {
+        AlertDialog(
+            onDismissRequest = { showShareInvite = false },
+            containerColor = AppSurface,
+            title = { Text("Einladung teilen?", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Du verschickst deinen QR-Code als Text über eine andere App. Dein Kontakt fügt ihn in AeroxChat ein und kann dich dann verborgen anfragen. Er braucht dafür mindestens Version 2.3.0.\n\n" +
+                        "Die andere App sieht, wem du die Einladung schickst. Wer sie mitliest, kann dir selbst eine Anfrage schicken, aber keine Chats lesen. " +
+                        "Vergleicht danach die Sicherheitsnummer oder scannt euch beim nächsten Treffen. Am sichersten ist es, den QR-Code direkt zu scannen.",
+                    color = AppTextMuted, fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showShareInvite = false
+                    shareScope.launch {
+                        val message = viewModel.inviteMessage()
+                        if (message == null || !shareText(context, message)) Toast.makeText(context, "Das hat nicht geklappt", Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text("Teilen", color = AppAccent) }
+            },
+            dismissButton = { TextButton(onClick = { showShareInvite = false }) { Text("Abbrechen", color = AppTextMuted) } }
+        )
+    }
+
     if (showNewQrConfirm) {
         AlertDialog(
             onDismissRequest = { showNewQrConfirm = false },
@@ -445,7 +475,7 @@ fun ProfileScreen(
             title = { Text("Neuen QR-Code erstellen?", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "Mit deinem bisherigen Code kann dich danach niemand mehr verborgen anfragen, auch nicht mit Fotos oder Ausdrucken davon. Deine Kontakte und Chats bleiben unverändert. " +
+                    "Mit deinem bisherigen Code kann dich danach niemand mehr verborgen anfragen, auch nicht mit Fotos, Ausdrucken oder geteilten Einladungen. Deine Kontakte und Chats bleiben unverändert. " +
                         "Deine Aerox-ID bleibt gleich: Wer sie kennt, kann dir weiterhin eine offene Anfrage schicken.",
                     color = AppTextMuted, fontSize = 14.sp
                 )
@@ -695,6 +725,18 @@ fun ProfileScreen(
             }
         )
     }
+}
+
+/** Öffnet die Auswahl zum Teilen, ohne AeroxChat selbst anzubieten. */
+private fun shareText(context: android.content.Context, text: String): Boolean = try {
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text)
+    val own = android.content.ComponentName(context, de.devteck.aeroxchat.ReceiveInviteActivity::class.java)
+    context.startActivity(
+        android.content.Intent.createChooser(send, "Einladung teilen").putExtra(android.content.Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(own))
+    )
+    true
+} catch (_: Exception) {
+    false
 }
 
 /** Volle Bildschirmhelligkeit, solange der QR-Code zu sehen ist. Danach gilt wieder die Einstellung des Handys. */

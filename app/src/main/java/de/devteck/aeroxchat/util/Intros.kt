@@ -40,7 +40,7 @@ object Intros {
     /** Mehr unbeantwortete Anfragen von Unbekannten zeigt die App nicht an. */
     const val MAX_WAITING = 50
 
-    const val CODE_DEAD = "Warte – QR-Code gilt nicht mehr, neu scannen"
+    const val CODE_DEAD = "Warte – Einladung gilt nicht mehr, neu scannen"
 
     enum class Sent { OK, LATER, CODE_INVALID }
 

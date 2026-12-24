@@ -225,6 +225,18 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
         )
     }
 
+    /** Nachricht mit der aktuellen eigenen Einladung zum Verschicken. null: geht gerade nicht. */
+    suspend fun inviteMessage(): String? = withContext(Dispatchers.IO) {
+        val key = _uiState.value.publicKeyBase64
+        val invite = de.devteck.aeroxchat.crypto.Invites.current(getApplication())
+        try {
+            if (key.isBlank() || invite.isBlank()) null
+            else de.devteck.aeroxchat.crypto.InviteText.message(de.devteck.aeroxchat.crypto.InviteText.encode(key, invite))
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /** Zeichnet den QR-Code mit der aktuellen Einladung neu. [replace]: Alle bisherigen Codes gelten danach nicht mehr. */
     fun refreshQr(replace: Boolean = false, onDone: (Boolean) -> Unit = {}) {
         val state = _uiState.value

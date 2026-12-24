@@ -47,6 +47,18 @@ Geheimwert(16)>`. Ältere Versionen überspringen das Feld.
 - Neu alle 7 Tage, benutzbar 30 Tage (Server: 31), privater Schlüssel wird nach 38 Tagen gelöscht
 - „Neuen QR-Code erstellen“ löscht alle alten Schlüssel sofort und nennt dem Server die älteste gültige Nummer (`inviteMin`)
 
+### Einladung teilen (ab 2.3.0)
+
+Derselbe Inhalt als Text für andere Messenger: `AEROX1` und 250 Zeichen Base32 (A–Z, 2–7) aus Identitätsschlüssel, komprimiert (33) |
+Nummer (6) | Signatur, Umschlagschlüssel, Geheimwert (113) | SHA-256 über `AEROX1` und die Daten davor, gekürzt (4). Die Aerox-ID ergibt sich aus dem Schlüssel.
+
+- Eingefügt oder über „Teilen“ an AeroxChat geschickt. Vor jeder Anfrage steht eine Bestätigung, auch wenn eine andere App den Text schickt
+- Unvollständige oder veränderte Einladungen lehnt die App ab und weicht nicht auf die offene Anfrage aus
+- Absichtlich kein Link: Ein Webserver würde sehen, wer ihn öffnet
+- Der Kontakt gilt nicht als geprüft, denn der Text könnte unterwegs ausgetauscht worden sein. Der Übertragungsweg sieht, wer wem eine Einladung schickt
+
+### Ablauf
+
 Alle Nachrichten stecken in einer AX6-Hülle mit immer 8 KB Kopfdaten und sehen für den Server gleich aus. Inhalt: `"AXC1." + Base64(Signatur) + "." + JSON`,
 unterschrieben mit der Aerox-Identität über `AEROX-CONTACT-v1\n<Empfänger>\n<JSON>`.
 

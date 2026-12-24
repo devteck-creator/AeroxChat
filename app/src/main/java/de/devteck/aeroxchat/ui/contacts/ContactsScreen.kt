@@ -98,7 +98,6 @@ import de.devteck.aeroxchat.util.LocalStorageManager
 import de.devteck.aeroxchat.util.QrCodeScannerDialog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.json.JSONObject
 import kotlin.time.Duration.Companion.seconds
 
 fun getAvatarBase64(uriString: String?): String {
@@ -142,6 +141,8 @@ fun ContactsScreen(
     var contactToRestart by remember { mutableStateOf<Contact?>(null) }
     /** Anfrage, die der Server sehen würde, mit Begründung: erst nachfragen. */
     var openRequest by remember { mutableStateOf<Pair<Contact, String>?>(null) }
+    /** Eingefügte oder geteilte Einladung: erst bestätigen lassen. */
+    var inviteToConfirm by remember { mutableStateOf<de.devteck.aeroxchat.crypto.ContactQr.Result.Full?>(null) }
 
     val contacts = remember { androidx.compose.runtime.mutableStateListOf<Contact>().also { it.addAll(LocalStorageManager.getContacts(context)) } }
 
@@ -277,7 +278,7 @@ fun ContactsScreen(
                         icon = Icons.Default.Lock,
                         tag = "CHATS / 00",
                         title = "Noch keine Chats",
-                        message = "Füge einen Kontakt per Aerox-ID oder QR-Code hinzu, um sicher zu schreiben.",
+                        message = "Füge einen Kontakt per QR-Code, Einladung oder Aerox-ID hinzu, um sicher zu schreiben.",
                         action = { PrimaryButton(text = "Kontakt hinzufügen", onClick = { showAddDialog = true }, modifier = Modifier.fillMaxWidth(0.7f)) }
                     )
                 } else {
@@ -345,14 +346,14 @@ fun ContactsScreen(
         } else ""
         val hint = when {
             number.isNotBlank() -> "Du hast den Schlüssel direkt vom Handy deines Kontakts gescannt. Der Kontakt ist geprüft."
-            keyB64.isNotBlank() -> "Der Schlüssel aus dem Foto ist gespeichert. Als geprüft gilt der Kontakt erst, wenn du den Code direkt von seinem Handy scannst."
+            keyB64.isNotBlank() -> "Der Kontakt ist noch nicht geprüft. Vergleicht die Sicherheitsnummer oder scannt euch direkt vom Handy, bevor ihr Vertrauliches schreibt."
             else -> "Dieser Kontakt ist noch nicht geprüft. Scannt bei Gelegenheit gegenseitig eure QR-Codes, damit sich niemand dazwischenschalten kann."
         }
         when (val plan = de.devteck.aeroxchat.util.AddContact.plan(existing, uiState.trivorId, id, name, keyB64, number, System.currentTimeMillis())) {
             de.devteck.aeroxchat.util.AddContact.Plan.OwnId ->
                 addNotice = "Das bist du selbst" to "Das ist deine eigene Aerox-ID."
             de.devteck.aeroxchat.util.AddContact.Plan.KeyConflict ->
-                addNotice = "Schlüssel stimmt NICHT überein" to "Für diesen Kontakt ist ein anderer Schlüssel gespeichert als im QR-Code. Möglich ist, dass sich jemand zwischen euch geschaltet hat. Es wurde nichts geändert. Schickt euch nichts Vertrauliches, bis ihr das persönlich geklärt habt."
+                addNotice = "Schlüssel stimmt NICHT überein" to "Für diesen Kontakt ist ein anderer Schlüssel gespeichert als im QR-Code oder in der Einladung. Möglich ist, dass sich jemand zwischen euch geschaltet hat. Es wurde nichts geändert. Schickt euch nichts Vertrauliches, bis ihr das persönlich geklärt habt."
             is de.devteck.aeroxchat.util.AddContact.Plan.Known -> {
                 LocalStorageManager.addContact(context, plan.contact)
                 addNotice = when {
@@ -366,15 +367,59 @@ fun ContactsScreen(
                     when (de.devteck.aeroxchat.util.Intros.request(context, networkClient, uiState.trivorId, plan.contact, invite)) {
                         de.devteck.aeroxchat.util.Intros.Sent.OK -> addNotice = "Anfrage gesendet" to "Der Server kann nicht lesen, von wem sie kommt. $hint"
                         de.devteck.aeroxchat.util.Intros.Sent.LATER -> addNotice = "Anfrage gespeichert" to "Gerade gibt es keine Verbindung. Die App sendet sie automatisch. $hint"
-                        de.devteck.aeroxchat.util.Intros.Sent.CODE_INVALID -> openRequest = plan.contact to "Dieser QR-Code gilt nicht mehr. Am besten lässt du dir den aktuellen Code im Profil zeigen und scannst ihn neu."
+                        de.devteck.aeroxchat.util.Intros.Sent.CODE_INVALID -> openRequest = plan.contact to "Dieser QR-Code oder diese Einladung gilt nicht mehr. Lass dir am besten den aktuellen QR-Code zeigen oder eine neue Einladung schicken."
                     }
                 } else openRequest = plan.contact to
-                    if (keyB64.isBlank()) "Bei einer eingetippten Aerox-ID oder einem sehr alten Code fehlt die Einladung aus dem QR-Code. Scannst du den Code im Profil deines Kontakts, bleibt die Anfrage verborgen."
-                    else "Dieser QR-Code ist abgelaufen oder stammt von einer älteren App-Version. Mit einem aktuellen Code (ab Version 2.2.0) bleibt die Anfrage verborgen."
+                    if (keyB64.isBlank()) "Bei einer eingetippten Aerox-ID oder einem sehr alten Code fehlt die Einladung. Scannst du den QR-Code deines Kontakts oder fügst du seine geteilte Einladung ein, bleibt die Anfrage verborgen."
+                    else "Dieser QR-Code oder diese Einladung ist abgelaufen oder stammt von einer älteren App-Version. Mit einem aktuellen QR-Code oder einer neuen Einladung bleibt die Anfrage verborgen."
             }
         }
         contacts.clear()
         contacts.addAll(LocalStorageManager.getContacts(context))
+    }
+
+    /** Eingefügter, geteilter oder eingetippter Text. Gesendet wird nichts, bevor der Nutzer zustimmt. */
+    fun importText(text: String) {
+        when (val found = de.devteck.aeroxchat.crypto.InviteText.read(text)) {
+            is de.devteck.aeroxchat.crypto.InviteText.Result.Found -> when (val c = found.contact) {
+                is de.devteck.aeroxchat.crypto.ContactQr.Result.Full -> inviteToConfirm = c
+                // Ohne Einladung: addContact fragt selbst, bevor etwas offen hinausgeht.
+                is de.devteck.aeroxchat.crypto.ContactQr.Result.IdOnly -> addContact(c.id, "", "", false)
+                else -> addNotice = "Einladung nicht vertrauenswürdig" to "Der Schlüssel gehört nicht zu der Aerox-ID. Der Kontakt wurde nicht hinzugefügt."
+            }
+            de.devteck.aeroxchat.crypto.InviteText.Result.Damaged ->
+                addNotice = "Einladung unvollständig" to "Ein Teil der Einladung fehlt oder wurde verändert. Kopiere die ganze Nachricht noch einmal oder lass dir eine neue schicken. Es wurde nichts gesendet."
+            de.devteck.aeroxchat.crypto.InviteText.Result.None ->
+                addNotice = "Keine Einladung gefunden" to "In dem Text steht weder eine Einladung noch eine gültige Aerox-ID (z.B. AER-8A2F-9C31-4B70). Es wurde nichts gesendet."
+        }
+    }
+
+    val sharedInvite by de.devteck.aeroxchat.SharedInvite.state.collectAsState()
+    LaunchedEffect(sharedInvite) {
+        if (sharedInvite != null) de.devteck.aeroxchat.SharedInvite.take()?.let {
+            showAddDialog = false
+            showScannerDialog = false
+            importText(it)
+        }
+    }
+
+    inviteToConfirm?.let { c ->
+        AlertDialog(
+            onDismissRequest = { inviteToConfirm = null },
+            containerColor = AppSurface,
+            title = { Text("Kontakt hinzufügen?", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium) },
+            text = {
+                Text(
+                    "Die Einladung gehört zu ${c.id}.\n\nNur hinzufügen, wenn du sie von deinem Kontakt selbst bekommen hast. " +
+                        "Er gilt erst als geprüft, wenn ihr die Sicherheitsnummer vergleicht oder euch direkt scannt.",
+                    color = AppTextMuted, fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { inviteToConfirm = null; addContact(c.id, c.name, c.keyB64, false, c.invite) }) { Text("Hinzufügen", color = AppAccent) }
+            },
+            dismissButton = { TextButton(onClick = { inviteToConfirm = null }) { Text("Abbrechen", color = AppTextMuted) } }
+        )
     }
 
     addNotice?.let { (title, text) ->
@@ -436,9 +481,13 @@ fun ContactsScreen(
     if (showAddDialog) {
         AddContactDialog(
             onDismiss = { showAddDialog = false },
-            onAddContact = { trivorId ->
+            onAddContact = { text ->
                 showAddDialog = false
-                addContact(trivorId, "", "", false)
+                importText(text)
+            },
+            onPaste = {
+                showAddDialog = false
+                importText(clipboardText(context))
             },
             onScanQr = {
                 showAddDialog = false
@@ -578,10 +627,19 @@ fun ContactsScreen(
     }
 }
 
+/** Nur Text, keine Adressen auflösen: Dahinter könnten Dateien anderer Apps liegen. */
+private fun clipboardText(context: android.content.Context): String = try {
+    (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+        .primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString().orEmpty()
+} catch (_: Exception) {
+    ""
+}
+
 @Composable
 fun AddContactDialog(
     onDismiss: () -> Unit,
     onAddContact: (String) -> Unit,
+    onPaste: () -> Unit,
     onScanQr: () -> Unit
 ) {
     var trivorId by remember { mutableStateOf("") }
@@ -598,14 +656,15 @@ fun AddContactDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Gib die Aerox ID ein oder scanne den QR-Code eines Kontakts.",
+                    text = "Scanne den QR-Code deines Kontakts, füge seine Einladung ein oder gib seine Aerox ID ein.",
                     fontSize = 13.sp,
                     color = AppTextMuted
                 )
 
                 OutlinedTextField(
                     value = trivorId,
-                    onValueChange = { trivorId = it.uppercase() },
+                    // Lange Texte sind eine Einladung oder ein QR-Inhalt, dort zählt die Schreibweise.
+                    onValueChange = { trivorId = if (it.length <= 24) it.uppercase() else it },
                     placeholder = { Text("Aerox ID (z.B. AER-8A2F-9C31-4B70)", color = AppTextMuted) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
@@ -636,18 +695,20 @@ fun AddContactDialog(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("QR-Code scannen", fontWeight = FontWeight.SemiBold)
                 }
+
+                OutlinedButton(
+                    onClick = onPaste,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = AppAccent),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Einladung einfügen", fontWeight = FontWeight.SemiBold)
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = {
-                    var finalInput = trivorId.trim()
-                    try {
-                        val json = JSONObject(finalInput)
-                        finalInput = json.optString("id", finalInput)
-                    } catch (_: Exception) {}
-                    onAddContact(finalInput.uppercase())
-                },
+                onClick = { onAddContact(trivorId) },
                 colors = ButtonDefaults.buttonColors(containerColor = AppAccentFill),
                 enabled = trivorId.isNotBlank()
             ) {

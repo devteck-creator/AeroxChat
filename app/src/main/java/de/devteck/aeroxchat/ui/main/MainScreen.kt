@@ -90,6 +90,18 @@ fun MainScreen(
     var showSecurityInfo by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
 
+    // Aus einer anderen App geteilte Einladung: zur Kontaktliste wechseln, dort wird sie gelesen.
+    val sharedInvite by de.devteck.aeroxchat.SharedInvite.state.collectAsState()
+    LaunchedEffect(sharedInvite) {
+        if (sharedInvite != null) {
+            showSecurityInfo = false
+            selectedContact = null
+            jumpMessageId = null
+            jumpQuery = ""
+            selectedTab = 0
+        }
+    }
+
     val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { _ -> }

@@ -208,7 +208,7 @@ fun SecurityInfoScreen(
                 icon = Icons.Default.VpnKey,
                 title = "Kontakte prüfen",
                 subtitle = "Voller Schlüssel im QR-Code",
-                description = "Dein QR-Code enthält deinen vollständigen Schlüssel. Wer ihn direkt von deinem Handy scannt, hat dich geprüft, und seine App akzeptiert nur noch diesen Schlüssel. Bei eingetippten IDs vertraut die App beim ersten Austausch dem Schlüssel, der zur Aerox-ID passt. Die ID ist kurz und lässt sich mit sehr viel Rechenleistung nachahmen, deshalb steht dort „noch nicht geprüft“, bis ihr den Code scannt oder die Sicherheitsnummer vergleicht."
+                description = "Dein QR-Code enthält deinen vollständigen Schlüssel. Wer ihn direkt von deinem Handy scannt, hat dich geprüft, und seine App akzeptiert nur noch diesen Schlüssel. Eine geteilte Einladung enthält dasselbe als Text, könnte unterwegs aber ausgetauscht werden: Der Kontakt gilt deshalb erst nach einem Vergleich als geprüft. Bei eingetippten IDs vertraut die App beim ersten Austausch dem Schlüssel, der zur Aerox-ID passt. Die ID ist kurz und lässt sich mit sehr viel Rechenleistung nachahmen, deshalb steht dort „noch nicht geprüft“, bis ihr den Code scannt oder die Sicherheitsnummer vergleicht."
             )
 
             SecurityFeatureCard(
@@ -245,14 +245,14 @@ fun SecurityInfoScreen(
                 icon = Icons.Default.Speed,
                 title = "Angaben zum Server",
                 subtitle = "Vom Betreiber, in der App nicht prüfbar",
-                description = "Der Betreiber gibt an, dass der Server keine Nachrichten dauerhaft speichert und keine IP-Adressen protokolliert. Die App kann das nicht überprüfen. Dem Server sind Empfänger, Zeitpunkt und ungefähre Größe jeder Nachricht bekannt, bei Kontakten mit älteren Versionen auch der Absender. Fügst du jemanden über eine eingetippte ID oder einen alten QR-Code hinzu, sieht er auch das, die App fragt dich vorher. Bei Anfragen über einen aktuellen QR-Code sieht er nur, dass jemand angefragt wird, nicht von wem. War ein Kontakt lange nicht erreichbar, fragt die App selten offen nach neuen Schlüsseln. Außerdem sieht er technisch die IP-Adresse jeder Verbindung. Ein manipulierter Server könnte daran oft erraten, wer eine Nachricht oder Anfrage geschickt hat, besonders wenn ihr beim Scannen im selben WLAN seid."
+                description = "Der Betreiber gibt an, dass der Server keine Nachrichten dauerhaft speichert und keine IP-Adressen protokolliert. Die App kann das nicht überprüfen. Dem Server sind Empfänger, Zeitpunkt und ungefähre Größe jeder Nachricht bekannt, bei Kontakten mit älteren Versionen auch der Absender. Fügst du jemanden über eine eingetippte ID oder einen alten QR-Code hinzu, sieht er auch das, die App fragt dich vorher. Bei Anfragen über einen aktuellen QR-Code oder eine geteilte Einladung sieht er nur, dass jemand angefragt wird, nicht von wem. War ein Kontakt lange nicht erreichbar, fragt die App selten offen nach neuen Schlüsseln. Außerdem sieht er technisch die IP-Adresse jeder Verbindung. Ein manipulierter Server könnte daran oft erraten, wer eine Nachricht oder Anfrage geschickt hat, besonders wenn ihr beim Scannen im selben WLAN seid."
             )
 
 
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = "AeroxChat v2.2.0 • devteck.de",
+                text = "AeroxChat v2.3.0 • devteck.de",
                 fontSize = 12.sp,
                 color = AppTextMuted,
                 fontFamily = FontFamily.Monospace,
