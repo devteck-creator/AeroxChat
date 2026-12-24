@@ -8,6 +8,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import de.devteck.aeroxchat.tor.Onion
+import de.devteck.aeroxchat.tor.Tor
+import de.devteck.aeroxchat.tor.TorUnavailableException
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.logging.HttpLoggingInterceptor
@@ -103,7 +106,9 @@ class SecureNetworkClient(
         val sealed = de.devteck.aeroxchat.crypto.SealedEnvelope.isSealed(envelope.encryptedPayloadBase64)
         var lastException: Exception? = null
         for (attempt in 1..3) {
+            val viaTor = sealed && Tor.inUse()
             try {
+                if (viaTor && Tor.justFailed()) throw TorUnavailableException("eben nicht erreichbar")
                 val fields = if (sealed) JSONObject().apply {
                     put("recipientId", envelope.recipientId)
                     put("messageId", envelope.messageId)
@@ -116,7 +121,7 @@ class SecureNetworkClient(
                 }.toString()
 
                 val request = Request.Builder()
-                    .url(if (sealed) "$baseUrl/deliver" else "$baseUrl/messages")
+                    .url(if (viaTor) "${Onion.API}/deliver" else if (sealed) "$baseUrl/deliver" else "$baseUrl/messages")
                     .post(MessageBody(fields, envelope.encryptedPayloadBase64))
                     .header("Content-Type", "application/json")
                     .header("User-Agent", "AeroxChat-Android/1.2")
@@ -124,7 +129,7 @@ class SecureNetworkClient(
                     .build()
 
                 // Ohne Absenderangabe nie über die angemeldete Verbindung: Daran wäre der Absender zu erkennen.
-                (if (sealed) AnonymousClient.fresh() else okHttpClient).newCall(request).execute().use { response ->
+                (if (viaTor) AnonymousClient.viaTor(second = attempt > 1) else if (sealed) AnonymousClient.fresh() else okHttpClient).newCall(request).execute().use { response ->
                     if (response.isSuccessful) {
                         return@withContext Result.success(true)
                     } else {
@@ -137,6 +142,12 @@ class SecureNetworkClient(
                         lastException = failure
                     }
                 }
+            } catch (e: TorUnavailableException) {
+                // Nie von selbst auf den direkten Weg ausweichen: Dort sieht der Server die IP-Adresse.
+                Log.e("SecureNetworkClient", "Tor: ${e.message}")
+                if (e.retry && attempt == 1) continue
+                if (!Tor.justFailed()) Tor.failed()
+                return@withContext Result.failure(SendFailedException(if (Tor.hasNetwork()) SendError.NO_TOR else SendError.OTHER, "Tor: ${e.message}"))
             } catch (e: Exception) {
                 Log.e("SecureNetworkClient", "SendMessage attempt $attempt exception: ${e.localizedMessage}", e)
                 lastException = e

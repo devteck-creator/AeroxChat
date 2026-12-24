@@ -14,6 +14,9 @@ enum class SendError {
     /** 403 "pass_rejected": Der Zustellausweis des Empfängers gilt nicht mehr. Erst einen neuen holen. */
     PASS_REJECTED,
 
+    /** Tor erreicht den Server nicht, obwohl das Handy Netz hat. Es wurde nichts gesendet. */
+    NO_TOR,
+
     /** Kein Netz, Zeitüberschreitung oder ein anderer Fehler. */
     OTHER;
 

@@ -32,6 +32,7 @@ class TrivorBackgroundService : Service() {
     private var pollJob: Job? = null
     private var outboxJob: Job? = null
     private var announceJob: Job? = null
+    private var sendJob: Job? = null
     private val outboxNow = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     private var networkCallback: android.net.ConnectivityManager.NetworkCallback? = null
     @Volatile
@@ -81,6 +82,7 @@ class TrivorBackgroundService : Service() {
         super.onCreate()
         networkClient = SecureNetworkClient("https://trivor.devteck.de/api/v1")
         de.devteck.aeroxchat.util.AppSettings.load(applicationContext)
+        de.devteck.aeroxchat.tor.Tor.start(applicationContext)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -134,7 +136,6 @@ class TrivorBackgroundService : Service() {
             registerNetworkCallback()
             outboxJob = serviceScope.launch {
                 var lastPurge = 0L
-                var lastResend = 0L
                 while (isActive) {
                     // Tresor nach Ablauf sperren; offen: Briefkasten abarbeiten.
                     try {
@@ -146,39 +147,53 @@ class TrivorBackgroundService : Service() {
                     if (announceJob?.isActive != true && !Vault.isLocked(applicationContext.filesDir)) announceJob = serviceScope.launch {
                         try { de.devteck.aeroxchat.crypto.E2ee.announceIfDue(applicationContext, networkClient, trivorId) } catch (_: Exception) {}
                     }
-                    try { if (!Vault.isLocked(applicationContext.filesDir)) Passes.distribute(applicationContext, networkClient, trivorId) } catch (_: Exception) {}
-                    try { if (!Vault.isLocked(applicationContext.filesDir)) de.devteck.aeroxchat.util.Intros.tick(applicationContext, networkClient, trivorId) } catch (_: Exception) {}
                     if (System.currentTimeMillis() - lastPurge >= 3_000L) {
                         lastPurge = System.currentTimeMillis()
                         try { LocalStorageManager.purgeExpiredMessages(applicationContext) } catch (_: Exception) {}
                     }
-                    try {
-                        if (de.devteck.aeroxchat.util.Outbox.hasPending(applicationContext)) {
-                            val force = forceOutbox
-                            forceOutbox = false
-                            val left = de.devteck.aeroxchat.util.Outbox.flush(applicationContext, networkClient, force)
-                            android.util.Log.d("Outbox", "Warteschlange: $left offen")
-                        }
-                    } catch (e: Exception) {
-                        android.util.Log.e("Outbox", "Flush fehlgeschlagen: ${e.javaClass.simpleName}")
-                    }
-                    // Unbestätigte Nachrichten erneut senden (nach Zeitplan, nach dem Wiederverbinden vorgezogen).
-                    if (reconnected) {
-                        reconnected = false
-                        lastResend = 0L
-                        try { de.devteck.aeroxchat.util.Unacked.expedite(applicationContext.filesDir) } catch (_: Exception) {}
-                    }
-                    if (resendNow || System.currentTimeMillis() - lastResend >= 60_000L) {
-                        resendNow = false
-                        lastResend = System.currentTimeMillis()
-                        try { de.devteck.aeroxchat.util.Outbox.resendUnacked(applicationContext, networkClient) } catch (_: Exception) {}
-                    }
+                    // Senden in einem eigenen Lauf: Über Tor kann es dauern, das Sperren des Tresors darf darauf nicht warten.
+                    if (sendJob?.isActive != true) sendJob = serviceScope.launch { sendDue(trivorId) }
                     withTimeoutOrNull(TICK_MS) { outboxNow.receive() }
                 }
             }
         }
 
         return START_STICKY
+    }
+
+    @Volatile
+    private var lastResend = 0L
+    private var torMisses = 0
+
+    /** Alles, was gerade zu senden ist. Läuft nie doppelt. */
+    private suspend fun sendDue(trivorId: String) {
+        try { if (!Vault.isLocked(applicationContext.filesDir)) Passes.distribute(applicationContext, networkClient, trivorId) } catch (_: Exception) {}
+        try { if (!Vault.isLocked(applicationContext.filesDir)) de.devteck.aeroxchat.util.Intros.tick(applicationContext, networkClient, trivorId) } catch (_: Exception) {}
+        try {
+            if (de.devteck.aeroxchat.util.Outbox.hasPending(applicationContext)) {
+                val force = forceOutbox
+                forceOutbox = false
+                val left = de.devteck.aeroxchat.util.Outbox.flush(applicationContext, networkClient, force)
+                android.util.Log.d("Outbox", "Warteschlange: $left offen")
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("Outbox", "Flush fehlgeschlagen: ${e.javaClass.simpleName}")
+        }
+        // Unbestätigte Nachrichten erneut senden (nach Zeitplan, nach dem Wiederverbinden vorgezogen).
+        if (reconnected) {
+            reconnected = false
+            lastResend = 0L
+            try { de.devteck.aeroxchat.util.Unacked.expedite(applicationContext.filesDir) } catch (_: Exception) {}
+        }
+        try { de.devteck.aeroxchat.util.Outbox.resumeInterrupted(applicationContext) } catch (_: Exception) {}
+        if (resendNow || System.currentTimeMillis() - lastResend >= 60_000L) {
+            resendNow = false
+            lastResend = System.currentTimeMillis()
+            val noTor = try { de.devteck.aeroxchat.util.Outbox.resendUnacked(applicationContext, networkClient) } catch (_: Exception) { false }
+            // Tor startet vielleicht gerade erst: ein paar Mal bald wieder versuchen, dann im normalen Takt.
+            torMisses = if (noTor) torMisses + 1 else 0
+            if (torMisses in 1..6) lastResend = System.currentTimeMillis() - 50_000L
+        }
     }
 
     /** Sobald wieder Netz da ist: sofort abholen und die Warteschlange senden. */
@@ -882,5 +897,6 @@ class TrivorBackgroundService : Service() {
         webSocketClient?.stop()
         webSocketClient = null
         serviceJob.cancel()
+        de.devteck.aeroxchat.tor.Tor.stop()
     }
 }

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.ScreenLockPortrait
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VpnKey
+import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -112,12 +113,30 @@ fun SettingsScreen(
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
     val s = AppSettings.values
+    var confirmTorOff by remember { mutableStateOf(false) }
     val hasPin = remember(pinTick) { LocalStorageManager.hasAppPin(context) }
     val versionName = remember {
         try {
             @Suppress("DEPRECATION")
             context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
         } catch (_: Exception) { "" }
+    }
+
+    if (confirmTorOff) {
+        AlertDialog(
+            onDismissRequest = { confirmTorOff = false },
+            containerColor = AppSurface,
+            title = { Text("Tor ausschalten?") },
+            text = { Text("Beim Senden sieht der Server dann deine IP-Adresse. Ein manipulierter Server könnte daran erraten, von wem eine Nachricht kommt. Der Inhalt bleibt Ende-zu-Ende verschlüsselt.\n\nSinnvoll ist das nur, wenn dein Netz Tor dauerhaft sperrt.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmTorOff = false
+                    AppSettings.update(context) { it.copy(sendViaTor = false) }
+                    de.devteck.aeroxchat.tor.Tor.stop()
+                }) { Text("Ausschalten", color = AppError) }
+            },
+            dismissButton = { TextButton(onClick = { confirmTorOff = false }) { Text("Abbrechen", color = AppAccent) } }
+        )
     }
 
     Scaffold(
@@ -196,6 +215,19 @@ fun SettingsScreen(
                     subtitle = "In Benachrichtigungen steht nur \"Neue Nachricht\", auch bei entsperrtem Gerät.",
                     checked = s.hideNotificationNames,
                     onChange = { on -> AppSettings.update(context) { it.copy(hideNotificationNames = on) } }
+                )
+                RowDivider()
+                SwitchRow(
+                    icon = Icons.Default.VpnLock,
+                    title = "Über Tor senden",
+                    subtitle = "Der Server sieht beim Senden deine IP-Adresse nicht. Dauert etwas länger.",
+                    checked = s.sendViaTor,
+                    onChange = { on ->
+                        if (on) {
+                            AppSettings.update(context) { it.copy(sendViaTor = true) }
+                            de.devteck.aeroxchat.tor.Tor.start(context)
+                        } else confirmTorOff = true
+                    }
                 )
             }
 

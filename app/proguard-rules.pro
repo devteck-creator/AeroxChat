@@ -26,6 +26,9 @@
     public static int println(...);
 }
 
+# Tor: Die Bibliothek greift über Namen auf Felder und Methoden des Dienstes zu.
+-keep class org.torproject.jni.TorService { *; }
+
 # libsignal: Rust ruft diese Methoden über ihren Namen auf. Die mitgelieferten Regeln reichen bei R8 hier nicht.
 -keep interface org.signal.libsignal.protocol.state.internal.** { *; }
 -keepclassmembers class * implements org.signal.libsignal.protocol.state.internal.** { *; }

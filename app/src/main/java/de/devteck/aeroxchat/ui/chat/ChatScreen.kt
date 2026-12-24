@@ -1419,6 +1419,15 @@ fun ChatScreen(
                     }
                 }
 
+                if (messages.any { it.isFromMe && it.sendStatus == de.devteck.aeroxchat.model.SendStatus.PENDING_NO_TOR }) {
+                    TorDownBar(onSendDirect = {
+                        de.devteck.aeroxchat.tor.Tor.allowDirect()
+                        coroutineScope.launch(Dispatchers.IO) {
+                            try { de.devteck.aeroxchat.util.Outbox.flush(context, networkClient, force = true) } catch (_: Exception) {}
+                        }
+                    })
+                }
+
                 // Audio recording active HUD overlay
                 if (isRecording) {
                     Surface(
@@ -2213,4 +2222,33 @@ class LimitedCaptureVideo : ActivityResultContracts.CaptureVideo() {
         super.createIntent(context, input).apply {
             putExtra(android.provider.MediaStore.EXTRA_DURATION_LIMIT, 60)
         }
+}
+
+/** Tor kommt nicht durch: Die App fragt, statt still auf den direkten Weg auszuweichen. */
+@Composable
+private fun TorDownBar(onSendDirect: () -> Unit) {
+    var ask by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(AppSurface)
+            .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("Tor ist gerade nicht erreichbar. Deine Nachricht wartet.", fontSize = 13.sp, color = AppTextMuted, modifier = Modifier.weight(1f))
+        TextButton(onClick = { ask = true }) { Text("Direkt senden", color = AppAccent) }
+    }
+    if (ask) AlertDialog(
+        onDismissRequest = { ask = false },
+        containerColor = AppSurface,
+        title = { Text("Ohne Tor senden?", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold) },
+        text = {
+            Text(
+                "Der Server sieht dann deine IP-Adresse. Ein manipulierter Server könnte daran erraten, dass die Nachricht von dir kommt. Der Inhalt bleibt Ende-zu-Ende verschlüsselt.\n\nDas gilt 10 Minuten lang für alle Chats, danach sendet die App wieder nur über Tor.",
+                color = AppTextMuted
+            )
+        },
+        confirmButton = { TextButton(onClick = { ask = false; onSendDirect() }) { Text("Direkt senden", color = AppError) } },
+        dismissButton = { TextButton(onClick = { ask = false }) { Text("Weiter warten", color = AppAccent) } }
+    )
 }

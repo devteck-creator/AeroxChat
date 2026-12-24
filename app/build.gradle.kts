@@ -5,15 +5,17 @@ plugins {
 
 android {
     namespace = "de.devteck.aeroxchat"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 } // verlangt von tor-android
+    }
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
         applicationId = "de.devteck.aeroxchat"
         minSdk = 26
         targetSdk = 37
-        versionCode = 32
-        versionName = "2.3.0"
+        versionCode = 33
+        versionName = "2.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -73,6 +75,7 @@ dependencies {
     implementation(libs.okhttp.logging)
     implementation(libs.libsignal.android)
     implementation(libs.libsignal.client)
+    implementation(libs.tor.android)
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(libs.media3.transformer)
     implementation(libs.media3.effect)

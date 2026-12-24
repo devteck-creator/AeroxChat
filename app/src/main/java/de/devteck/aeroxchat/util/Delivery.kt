@@ -145,6 +145,12 @@ object Unacked {
     fun retryNow(dir: File, recipientId: String, now: Long = System.currentTimeMillis()) =
         all(dir).filter { it.recipientId.equals(recipientId, ignoreCase = true) }.forEach { writeMeta(dir, it.copy(nextAt = now)) }
 
+    /** Diese eine Nachricht sofort erneut senden, falls sie noch offen ist. */
+    @Synchronized
+    fun retryNow(dir: File, m: Meta, now: Long = System.currentTimeMillis()) {
+        if (metaFile(dir, m.key).exists()) writeMeta(dir, m.copy(nextAt = now))
+    }
+
     /** Entfernt Abgelaufenes und liefert, was jetzt erneut gesendet werden soll. */
     @Synchronized
     fun due(dir: File, now: Long = System.currentTimeMillis()): List<Meta> = all(dir).filter { m ->

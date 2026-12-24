@@ -187,7 +187,7 @@ fun SecurityInfoScreen(
                 icon = Icons.Default.Dns,
                 title = "Nur verschlüsselte Verbindung (HTTPS)",
                 subtitle = "Unverschlüsselter Datenverkehr ist verboten",
-                description = "Alle Verbindungen zum Server laufen über HTTPS und WSS. Zusätzlich ist in der App festgelegt, über welche Zertifikatswurzeln (Let's Encrypt) der Server erreicht werden darf (Pinning)."
+                description = "Direkte Verbindungen zum Server laufen über HTTPS und WSS, das Senden über Tor ist bis zum Server durch Tor verschlüsselt. Für HTTPS und WSS ist in der App festgelegt, über welche Zertifikatswurzeln (Let's Encrypt) der Server erreicht werden darf (Pinning)."
             )
 
             SecurityFeatureCard(
@@ -202,6 +202,13 @@ fun SecurityInfoScreen(
                 title = "Verborgener Absender",
                 subtitle = "Nachrichten ohne lesbare Absenderangabe",
                 description = "Sobald ihr beide mindestens Version 2.1.0 habt, steht dein Absender nur noch verschlüsselt in jeder Nachricht. Statt dich anzumelden, zeigt deine App dem Server einen Zustellausweis deines Kontakts. Den haben alle seine Kontakte, der Server kann daran also nicht ablesen, wer schreibt. Entfernst du jemanden, bekommen alle anderen einen neuen Ausweis und der alte wird gesperrt. Das beginnt von selbst. Bei Kontakten ab Version 2.2.0, die du über ihren QR-Code hinzufügst, gilt es schon für die Anfrage, die Annahme und die Ablehnung."
+            )
+
+            SecurityFeatureCard(
+                icon = Icons.Default.Shield,
+                title = "Senden über Tor",
+                subtitle = "Der Server sieht dabei deine IP-Adresse nicht",
+                description = "Nachrichten mit verborgenem Absender gehen über das Tor-Netz zum Server, jede auf einem eigenen Weg über mehrere unabhängige Stationen. So kann der Server sie nicht über die IP-Adresse deiner angemeldeten Verbindung zuordnen. Ist Tor nicht erreichbar, wartet die Nachricht. Ohne Tor sendet die App nur, wenn du zustimmst oder Tor in den Einstellungen ausschaltest. Tor läuft getrennt von der App und ihren Schlüsseln."
             )
 
             SecurityFeatureCard(
@@ -245,14 +252,14 @@ fun SecurityInfoScreen(
                 icon = Icons.Default.Speed,
                 title = "Angaben zum Server",
                 subtitle = "Vom Betreiber, in der App nicht prüfbar",
-                description = "Der Betreiber gibt an, dass der Server keine Nachrichten dauerhaft speichert und keine IP-Adressen protokolliert. Die App kann das nicht überprüfen. Dem Server sind Empfänger, Zeitpunkt und ungefähre Größe jeder Nachricht bekannt, bei Kontakten mit älteren Versionen auch der Absender. Fügst du jemanden über eine eingetippte ID oder einen alten QR-Code hinzu, sieht er auch das, die App fragt dich vorher. Bei Anfragen über einen aktuellen QR-Code oder eine geteilte Einladung sieht er nur, dass jemand angefragt wird, nicht von wem. War ein Kontakt lange nicht erreichbar, fragt die App selten offen nach neuen Schlüsseln. Außerdem sieht er technisch die IP-Adresse jeder Verbindung. Ein manipulierter Server könnte daran oft erraten, wer eine Nachricht oder Anfrage geschickt hat, besonders wenn ihr beim Scannen im selben WLAN seid."
+                description = "Der Betreiber gibt an, dass der Server keine Nachrichten dauerhaft speichert und keine IP-Adressen protokolliert. Die App kann das nicht überprüfen. Dem Server sind Empfänger, Zeitpunkt und ungefähre Größe jeder Nachricht bekannt, bei Kontakten mit älteren Versionen auch der Absender. Fügst du jemanden über eine eingetippte ID oder einen alten QR-Code hinzu, sieht er auch das, die App fragt dich vorher. Bei Anfragen über einen aktuellen QR-Code oder eine geteilte Einladung sieht er nur, dass jemand angefragt wird, nicht von wem. War ein Kontakt lange nicht erreichbar, fragt die App selten offen nach neuen Schlüsseln. Beim Empfangen und Anmelden sieht er technisch deine IP-Adresse, beim verborgenen Senden über Tor nicht. Aus Zeitpunkten könnte ein manipulierter Server trotzdem manchmal erraten, wer geschrieben hat, besonders solange nur wenige Leute AeroxChat nutzen. Dein Internetanbieter kann erkennen, dass dein Handy Tor nutzt."
             )
 
 
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = "AeroxChat v2.3.0 • devteck.de",
+                text = "AeroxChat v2.4.0 • devteck.de",
                 fontSize = 12.sp,
                 color = AppTextMuted,
                 fontFamily = FontFamily.Monospace,

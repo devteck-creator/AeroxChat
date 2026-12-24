@@ -26,6 +26,7 @@ object EmergencyWipe {
     fun destroyKeys(context: Context) {
         val app = context.applicationContext
         try { app.stopService(Intent(app, TrivorBackgroundService::class.java)) } catch (_: Exception) {}
+        de.devteck.aeroxchat.tor.Tor.kill(app)
         try { SecureFileStore.deleteKey() } catch (_: Exception) {}
         try { de.devteck.aeroxchat.crypto.Vault.forget(); de.devteck.aeroxchat.crypto.VaultKeys.deleteKey() } catch (_: Exception) {}
         try { CryptoManager.deleteIdentity(app) } catch (_: Exception) {}
@@ -39,6 +40,7 @@ object EmergencyWipe {
         listOf(app.filesDir, app.cacheDir, app.codeCacheDir, app.externalCacheDir).forEach { dir ->
             if (dir != null) wipeDirectory(dir)
         }
+        try { wipeDirectory(de.devteck.aeroxchat.tor.TorNode.dir(app)) } catch (_: Exception) {}
         listOf("trivor_profile_prefs", "trivor_sec_prefs").forEach { name ->
             try { app.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit() } catch (_: Exception) {}
             try { app.deleteSharedPreferences(name) } catch (_: Exception) {}

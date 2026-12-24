@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <!-- Nur diese Adresse, und nur über Tor erreichbar: Tor verschlüsselt bis zum Server. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">iydvlcqipci6aeqtp7dry7ktlwb5k5pj6tq4bqgrvepdg7ulxzeuapqd.onion</domain>
+    </domain-config>
+</network-security-config>

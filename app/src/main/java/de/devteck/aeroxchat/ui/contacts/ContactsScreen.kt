@@ -97,6 +97,7 @@ import de.devteck.aeroxchat.ui.theme.AppTextMuted
 import de.devteck.aeroxchat.util.LocalStorageManager
 import de.devteck.aeroxchat.util.QrCodeScannerDialog
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.seconds
 
@@ -364,7 +365,12 @@ fun ContactsScreen(
             }
             is de.devteck.aeroxchat.util.AddContact.Plan.Request -> {
                 if (de.devteck.aeroxchat.util.Intros.canUse(invite)) coroutineScope.launch {
-                    when (de.devteck.aeroxchat.util.Intros.request(context, networkClient, uiState.trivorId, plan.contact, invite)) {
+                    val sending = async { de.devteck.aeroxchat.util.Intros.request(context, networkClient, uiState.trivorId, plan.contact, invite) }
+                    val quick = kotlinx.coroutines.withTimeoutOrNull(4_000L) { sending.await() }
+                    // Über Tor kann es dauern: Bescheid geben, danach nur noch melden, wenn die Einladung nicht mehr gilt.
+                    if (quick == null) addNotice = "Anfrage unterwegs" to "Die Verbindung über Tor braucht noch etwas. Die App sendet die Anfrage automatisch. $hint"
+                    when (quick ?: sending.await().takeIf { it == de.devteck.aeroxchat.util.Intros.Sent.CODE_INVALID }) {
+                        null -> {}
                         de.devteck.aeroxchat.util.Intros.Sent.OK -> addNotice = "Anfrage gesendet" to "Der Server kann nicht lesen, von wem sie kommt. $hint"
                         de.devteck.aeroxchat.util.Intros.Sent.LATER -> addNotice = "Anfrage gespeichert" to "Gerade gibt es keine Verbindung. Die App sendet sie automatisch. $hint"
                         de.devteck.aeroxchat.util.Intros.Sent.CODE_INVALID -> openRequest = plan.contact to "Dieser QR-Code oder diese Einladung gilt nicht mehr. Lass dir am besten den aktuellen QR-Code zeigen oder eine neue Einladung schicken."

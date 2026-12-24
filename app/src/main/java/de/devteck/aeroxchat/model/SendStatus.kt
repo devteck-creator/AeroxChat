@@ -8,6 +8,7 @@ object SendStatus {
     const val PENDING = "pending"
     const val PENDING_QUEUE_FULL = "pending_queue_full"
     const val PENDING_SERVER_FULL = "pending_server_full"
+    const val PENDING_NO_TOR = "pending_no_tor"
     const val FAILED = "failed"
     const val FAILED_TOO_LARGE = "failed_too_large"
 
@@ -15,6 +16,7 @@ object SendStatus {
     fun pendingFor(error: SendError): String = when (error) {
         SendError.QUEUE_FULL -> PENDING_QUEUE_FULL
         SendError.SERVER_FULL -> PENDING_SERVER_FULL
+        SendError.NO_TOR -> PENDING_NO_TOR
         else -> PENDING
     }
 
@@ -25,6 +27,7 @@ object SendStatus {
         FAILED -> "nicht zugestellt"
         PENDING_QUEUE_FULL -> "Postfach des Empfängers voll, wird erneut versucht"
         PENDING_SERVER_FULL -> "Server voll, wird erneut versucht"
+        PENDING_NO_TOR -> "wartet auf Tor"
         else -> "wird gesendet …"
     }
 }

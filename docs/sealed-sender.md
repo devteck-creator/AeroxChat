@@ -81,13 +81,25 @@ Verlaufs bestätigt. Ablehnung und Abbruch beenden nur die passende Anfrage, ein
 Mit dem Zustellausweis angenommen werden nur AX2 bis AX5 und unterschriebene Schlüssel (`KEYS3`) von bestätigten Kontakten. Anfragen, Bestätigungen und alle
 anderen offenen Steuernachrichten werden verworfen. Ist etwas nicht lesbar, erscheint kein Hinweis im Chat des angeblichen Absenders.
 
+## Senden über Tor (ab 2.4.0)
+
+- Nur `POST /api/v1/deliver` geht über Tor, an einen Onion-Dienst neben dem Server. Seine Adresse steht fest in der App ([`tor/Onion.kt`](../app/src/main/java/de/devteck/aeroxchat/tor/Onion.kt)) und ist
+  zugleich der Schlüssel, mit dem Tor den Server prüft und bis zu ihm verschlüsselt. Es ist kein Austrittsknoten beteiligt
+- Jede Nachricht bekommt eine eigene Verbindung und mit einem zufälligen SOCKS-Namen einen eigenen Weg
+- **Kein stilles Ausweichen:** Kommt Tor nicht durch, wartet die Nachricht. Direkt gesendet wird nur nach Zustimmung (10 Minuten) oder wenn
+  Tor in den Einstellungen aus ist
+- Tor läuft in einem eigenen Prozess und ist nur über eine Datei im privaten Ordner der App erreichbar, nicht über einen offenen Port
+- Bibliothek: [tor-android](https://github.com/guardianproject/tor-android) des Guardian Project mit Tor, OpenSSL, libevent, zlib, zstd und xz. Lizenzen: [`third-party-licenses.md`](third-party-licenses.md)
+
 ## Grenzen
 
-- **IP-Adresse:** Der Server sieht sie bei jeder Verbindung. Wer ihn manipuliert, kann sie mit der angemeldeten Verbindung
-  desselben Handys vergleichen und den Absender oft erraten. Dagegen hilft nur ein unabhängiger Zwischenserver oder Tor.
+- **IP-Adresse:** Beim verborgenen Senden über Tor (ab 2.4.0) sieht der Server sie nicht. Beim Empfangen, Anmelden und bei offenen
+  Nachrichten sieht er sie weiterhin. Bis 2.3.0 oder ohne Tor kann ein manipulierter Server beides vergleichen und den Absender oft erraten.
+- **Wenige Nutzer:** Tor verbirgt, woher eine Nachricht kommt, nicht wann. Sind nur wenige Handys verbunden, lässt sich aus Zeitpunkten raten.
+- **Tor ist erkennbar:** Der Internetanbieter sieht, dass das Handy Tor nutzt. Manche Netze sperren es.
 - **Kontaktaufnahme:** Ohne gültige Einladung laufen Anfrage, Annahme, erster Schlüsselaustausch und die Verteilung des ersten Ausweises
   angemeldet. Mit Einladung sieht der Server, dass jemand angefragt wird, aber nicht von wem. Beim Scannen sind beide Handys oft im selben WLAN:
-  Dann lässt sich die Anfrage über die IP-Adresse leicht zuordnen.
+  Ohne Tor lässt sich die Anfrage über die IP-Adresse leicht zuordnen.
 - **QR-Code ist kein Geheimnis:** Wer ihn hat, kann Anfragen schicken und den Namen darin frei wählen. Bewiesen ist nur die Aerox-ID.
 - **Erzwungene Nachfrage:** Lehnt ein manipulierter Server gültige Ausweise ab, verraten die Nachfragen, welche Kontakte es gibt.
   Nachrichten gehen trotzdem nicht offen hinaus.

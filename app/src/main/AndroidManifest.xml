@@ -24,6 +24,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:usesCleartextTraffic="false"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@style/Theme.Trivor">
         <activity
             android:name=".MainActivity"
@@ -58,6 +59,15 @@
             android:exported="false"
             android:foregroundServiceType="dataSync"
             tools:targetApi="34" />
+
+        <!-- Tor läuft getrennt von der App und ihren Schlüsseln -->
+        <service
+            android:name=".tor.TorNode"
+            android:exported="false"
+            android:process=":tor" />
+        <service
+            android:name="org.torproject.jni.TorService"
+            tools:node="remove" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -18,6 +18,8 @@ object AppSettings {
         val lockDelayMs: Long = DEFAULT_LOCK_DELAY_MS,
         /** Benachrichtigungen nennen den Absender nicht. */
         val hideNotificationNames: Boolean = false,
+        /** Verborgene Nachrichten gehen über Tor hinaus, der Server sieht die IP-Adresse dabei nicht. */
+        val sendViaTor: Boolean = true,
         /** Darstellung: 0 = wie das System, 1 = hell, 2 = dunkel. */
         val themeMode: Int = THEME_DARK
     )
@@ -57,6 +59,7 @@ object AppSettings {
         put("screenshotProtection", v.screenshotProtection)
         put("lockDelayMs", v.lockDelayMs)
         put("hideNotificationNames", v.hideNotificationNames)
+        put("sendViaTor", v.sendViaTor)
         put("themeMode", v.themeMode)
     }.toString()
 
@@ -68,6 +71,7 @@ object AppSettings {
             screenshotProtection = o.optBoolean("screenshotProtection", true),
             lockDelayMs = if (delay in LOCK_DELAY_OPTIONS) delay else DEFAULT_LOCK_DELAY_MS,
             hideNotificationNames = o.optBoolean("hideNotificationNames", false),
+            sendViaTor = o.optBoolean("sendViaTor", true),
             themeMode = o.optInt("themeMode", THEME_DARK).let { if (it in THEME_SYSTEM..THEME_DARK) it else THEME_DARK }
         )
     }
