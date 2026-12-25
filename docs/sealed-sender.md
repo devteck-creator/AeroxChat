@@ -42,6 +42,8 @@ Serverbetreiber die Hülle trotzdem nicht öffnen, außer ein Kontakt des Empfä
 Der QR-Code enthält neben ID und Schlüssel eine **Einladung** (`"i"`): `<Nummer, Basis 36>.<Base64 aus Signatur(64) | Umschlagschlüssel(33) |
 Geheimwert(16)>`. Ältere Versionen überspringen das Feld.
 
+Ab 2.5.0 steht auch der Name darin (`"name"`), gekürzt auf das, was ohne größeren Code passt. In der geteilten Einladung steht er nicht.
+
 - Kopfzeile: `2.<öffentlicher Schlüssel>.<Nummer>.<Signatur>`, signierter Text `AEROX-INVITE-v1\n<Aerox-ID>\n<Nummer>`
 - Der Server lässt damit nur kleine Nachrichten zu (16 KB) und höchstens 50 wartende je Empfänger
 - Neu alle 7 Tage, benutzbar 30 Tage (Server: 31), privater Schlüssel wird nach 38 Tagen gelöscht
@@ -62,12 +64,18 @@ Nummer (6) | Signatur, Umschlagschlüssel, Geheimwert (113) | SHA-256 über `AER
 Alle Nachrichten stecken in einer AX6-Hülle mit immer 8 KB Kopfdaten und sehen für den Server gleich aus. Inhalt: `"AXC1." + Base64(Signatur) + "." + JSON`,
 unterschrieben mit der Aerox-Identität über `AEROX-CONTACT-v1\n<Empfänger>\n<JSON>`.
 
-1. **REQUEST** A → B: Schlüssel von A, Name, Empfangsschlüssel, AX5-Startpaket, aktuelle Einladung von A, Zufallszahl `ref`
-2. **ACCEPT** B → A: AX5-Nachricht mit dem Zustellausweis von B, bezogen auf `ref`. Danach schickt A Profil und eigenen Ausweis.
+1. **REQUEST** A → B: Schlüssel von A, Name, Empfangsschlüssel, AX5-Startpaket, aktuelle Einladung von A, Zufallszahl `ref`,
+   ab 2.5.0 auch der Zustellausweis von A
+2. **ACCEPT** B → A: AX5-Nachricht mit dem Zustellausweis von B, bezogen auf `ref`, ab 2.5.0 auch der Name von B.
+   Kennt B den Ausweis von A schon aus der Anfrage, folgen Profil und Nachrichten von B sofort, sonst erst, wenn A ihn nachreicht.
+   Danach schickt A Profil und (noch einmal) den eigenen Ausweis.
 3. **REJECT** B → A oder **CANCEL** A → B, bezogen auf `ref`
 
 Anfrage und Annahme werden nach 10 Minuten, 1 Stunde, 6 Stunden und dann täglich wiederholt, bis eine Antwort da ist. Beantwortete Anfragen merkt sich
 die App, bis der Schlüssel zum Öffnen gelöscht ist. Erneut eingespielte bewirken nichts. Bis der Ausweis da ist, warten Nachrichten, die App fragt nicht offen nach.
+
+B benutzt den Ausweis aus der Anfrage erst nach dem Annehmen und erst, wenn die Annahme beim Server ist: Vorher verwirft A alles andere von B.
+Lehnt B ab oder bricht A ab, stellt A allen übrigen Kontakten einen neuen Ausweis aus, der alte läuft ab.
 
 A legt absichtlich den allgemeinen Code bei und keine Einladung nur für B. An deren Nummer könnte der Server Anfrage und Antwort verbinden.
 
@@ -86,6 +94,16 @@ anderen offenen Steuernachrichten werden verworfen. Ist etwas nicht lesbar, ersc
 - Nur `POST /api/v1/deliver` geht über Tor, an einen Onion-Dienst neben dem Server. Seine Adresse steht fest in der App ([`tor/Onion.kt`](../app/src/main/java/de/devteck/aeroxchat/tor/Onion.kt)) und ist
   zugleich der Schlüssel, mit dem Tor den Server prüft und bis zu ihm verschlüsselt. Es ist kein Austrittsknoten beteiligt
 - Jede Nachricht bekommt eine eigene Verbindung und mit einem zufälligen SOCKS-Namen einen eigenen Weg
+- Antwortet ein Weg nicht zügig, beginnt die App nach 6 und 13 Sekunden daneben weitere und nimmt den schnellsten. Übertragen wird nur über einen
+- Solange die App offen ist (und bis zu zwei Minuten danach), hält sie zwei fertige Wege bereit, damit das Senden nicht erst auf den
+  Aufbau wartet. Jeder trägt weiterhin nur eine Nachricht. Der Server sieht dadurch unbenutzte Verbindungen aus dem Tor-Netz. Sie
+  entstehen zufällig versetzt, bei wenigen Nutzern lässt sich aus den Zeitpunkten trotzdem eher raten, welche zusammengehören
+- Antwortet ein Weg bei einer kleinen Nachricht 7 Sekunden nicht, nimmt der nächste Versuch einen anderen
+- Der verschlüsselte Inhalt nennt ab 2.5.0 die Schreibzeit. Der Empfänger ordnet danach, wenn eine spätere Nachricht früher ankommt
+- Ohne Netz schaltet die App Tor ab (`DisableNetwork`). Sonst hielte es nacheinander alle Einstiegsknoten für defekt, auch seine festen,
+  und müsste danach fremde nehmen. Ist das Netz wieder da oder hat es gewechselt, setzt sie Tor neu an, ebenso,
+  wenn trotz Netz nichts hinausging. Entsteht ein Weg nicht zügig, lässt sie die Liste der Zugänge zum Server neu laden (`NEWNYM`)
+- Wartende Chat-Nachrichten gehen zu viert gleichzeitig hinaus, jede auf ihrem eigenen Weg. Mitteilungen wie „bearbeitet“ gehen einzeln
 - **Kein stilles Ausweichen:** Kommt Tor nicht durch, wartet die Nachricht. Direkt gesendet wird nur nach Zustimmung (10 Minuten) oder wenn
   Tor in den Einstellungen aus ist
 - Tor läuft in einem eigenen Prozess und ist nur über eine Datei im privaten Ordner der App erreichbar, nicht über einen offenen Port

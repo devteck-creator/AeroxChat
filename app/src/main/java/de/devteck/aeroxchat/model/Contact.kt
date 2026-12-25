@@ -51,5 +51,7 @@ data class Contact(
     /** Laufende Kontaktaufnahme ohne lesbare Absenderangabe. */
     val intro: Intro? = null,
     /** Dieser bestehende Kontakt hat eine neue Anfrage geschickt. Bis zur Annahme bleibt alles, wie es ist. */
-    val restartAsked: Boolean = false
+    val restartAsked: Boolean = false,
+    /** Lange Aerox-ID, mit der du diesen Kontakt hinzugefügt hast, sonst leer. Nur ein Schlüssel, der dazu passt, wird angenommen. */
+    val fullId: String = ""
 )

@@ -297,8 +297,10 @@ fun ProfileScreen(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = uiState.trivorId,
-                                fontSize = 26.sp,
+                                text = de.devteck.aeroxchat.crypto.AeroxId.twoLines(uiState.shownId),
+                                fontSize = 17.sp,
+                                lineHeight = 26.sp,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace,
                                 color = AppAccent

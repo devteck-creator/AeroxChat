@@ -20,6 +20,30 @@ class OutboxTest {
         assertEquals(3_000L, OutboxPolicy.backoffMs(0))
     }
 
+    /** Nach langem Flugmodus darf die Nachricht nicht noch Minuten warten. */
+    @Test
+    fun missingNetworkDoesNotLengthenTheWait() {
+        var n = 1
+        repeat(50) { n = OutboxPolicy.nextAttempts(n, noWay = true) }
+        assertEquals(3_000L, OutboxPolicy.backoffMs(n))
+        assertEquals(3_000L, OutboxPolicy.backoffMs(OutboxPolicy.nextAttempts(9, noWay = true)))
+        assertEquals(5, OutboxPolicy.nextAttempts(4, noWay = false))
+    }
+
+    /** Chat-Nachrichten gleichzeitig, Mitteilungen und große Medien allein an ihrer Stelle. */
+    @Test
+    fun onlyChatMessagesLeaveTheQueueTogether() {
+        fun e(id: String, chat: Boolean = true, size: Int = 10) = Outbox.Entry(
+            EncryptedMessageEnvelope(id, "A", "B", "x".repeat(size), "", ""), if (chat) "B" else null, if (chat) id else null, 0L, 1, 0L
+        )
+        fun shape(vararg l: Outbox.Entry) = Outbox.batches(l.toList(), 4).joinToString("|") { b -> b.joinToString("") { it.envelope.messageId } }
+        assertEquals("", shape())
+        assertEquals("1234|56", shape(e("1"), e("2"), e("3"), e("4"), e("5"), e("6")))
+        assertEquals("12|x|3", shape(e("1"), e("2"), e("x", chat = false), e("3")))
+        assertEquals("x|y|1", shape(e("x", chat = false), e("y", chat = false), e("1")))
+        assertEquals("1|G|23", shape(e("1"), e("G", size = 300_000), e("2"), e("3")))
+    }
+
     @Test
     fun messagesExpireAfterOneDay() {
         val now = 10L * 24 * 60 * 60 * 1000

@@ -24,5 +24,7 @@ data class ChatMessage(
     /** Einmal ansehbares Bild oder Video: der Empfänger kann es genau einmal öffnen, danach ist die Datei gelöscht. */
     val viewOnce: Boolean = false,
     /** Ein Einmal-Medium wurde bereits geöffnet (oder beim Absender: nie gespeichert). */
-    val viewed: Boolean = false
+    val viewed: Boolean = false,
+    /** Empfangen: wann der Absender geschrieben hat (seine Uhr), nur für die Reihenfolge. 0 = unbekannt. */
+    val sentAt: Long = 0L
 )

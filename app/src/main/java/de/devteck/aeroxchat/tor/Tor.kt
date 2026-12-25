@@ -25,8 +25,10 @@ object Tor {
     private const val WAIT_MS = 15_000L
     private const val RESTART_GAP_MS = 60_000L
     private const val PAUSE_MS = 5_000L
+    private const val FORGET_GAP_MS = 12_000L
 
     private var app: Context? = null
+    @Volatile
     private var connection: ServiceConnection? = null
     private var startedAt = 0L
 
@@ -55,7 +57,10 @@ object Tor {
     fun stop() {
         connection?.let { try { app?.unbindService(it) } catch (_: Exception) {} }
         connection = null
+        TorPaths.drop()
     }
+
+    internal fun isStarted(): Boolean = connection != null
 
     /** Beendet Tor sofort, damit es nach dem Notfall-Löschen nichts mehr schreibt. */
     fun kill(context: Context) {
@@ -82,6 +87,40 @@ object Tor {
 
     internal fun failed() {
         failedAt = SystemClock.elapsedRealtime()
+        if (hasNetwork()) refresh()
+    }
+
+    private var refreshedAt = 0L
+
+    /** Lässt Tor neu ansetzen: Es hält sonst minutenlang an Wegen fest, die nicht mehr gehen. */
+    @Synchronized
+    private fun refresh() {
+        val c = app ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (connection == null || now - maxOf(startedAt, refreshedAt) < RESTART_GAP_MS) return
+        refreshedAt = now
+        try { c.startService(Intent(c, TorNode::class.java).setAction(TorNode.ACTION_REFRESH)) } catch (_: Exception) {}
+        TorPaths.drop()
+    }
+
+    private var forgotAt = -FORGET_GAP_MS
+
+    /** Ein Weg zum Server braucht zu lange. */
+    @Synchronized
+    internal fun slow() {
+        val c = app ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (connection == null || now - forgotAt < FORGET_GAP_MS || !hasNetwork()) return
+        forgotAt = now
+        try { c.startService(Intent(c, TorNode::class.java).setAction(TorNode.ACTION_FORGET)) } catch (_: Exception) {}
+    }
+
+    /** Das Netz ist wieder da: Der letzte Fehlschlag sagt nichts mehr. Tor setzt dabei selbst neu an und braucht dafür Zeit. */
+    @Synchronized
+    fun networkBack() {
+        failedAt = -PAUSE_MS
+        refreshedAt = SystemClock.elapsedRealtime()
+        TorPaths.drop()
     }
 
     /** Geht die nächste verborgene Nachricht über Tor? */
@@ -111,7 +150,7 @@ object Tor {
             if (SystemClock.elapsedRealtime() >= end || !hasNetwork()) break
             Thread.sleep(100)
         }
-        restartIfStuck(c)
+        if (hasNetwork()) restartIfStuck(c)
         throw TorUnavailableException("Tor läuft nicht")
     }
 

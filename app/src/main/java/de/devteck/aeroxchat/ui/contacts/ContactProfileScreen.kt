@@ -284,7 +284,7 @@ fun ContactProfileScreen(
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("Aerox ID", live.trivorId))
+                                cm.setPrimaryClip(ClipData.newPlainText("Aerox ID", de.devteck.aeroxchat.crypto.AeroxId.shown(live)))
                                 Toast.makeText(context, "Aerox-ID kopiert", Toast.LENGTH_SHORT).show()
                             }
                         )
@@ -297,7 +297,7 @@ fun ContactProfileScreen(
                         Text("Aerox-ID", fontSize = 12.sp, color = AppTextMuted)
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = live.trivorId,
+                            text = de.devteck.aeroxchat.crypto.AeroxId.twoLines(de.devteck.aeroxchat.crypto.AeroxId.shown(live)),
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,

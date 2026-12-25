@@ -42,14 +42,21 @@ internal object AnonymousClient {
                 // Den Namen löst Tor auf. Hier darf keine Anfrage ins normale Netz gehen.
                 override fun lookup(hostname: String): List<InetAddress> = listOf(InetAddress.getByAddress(hostname, byteArrayOf(127, 0, 0, 1)))
             })
-            .readTimeout(60, TimeUnit.SECONDS)
-            .writeTimeout(60, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
             .followRedirects(false)
             .build()
     }
 
-    fun viaTor(second: Boolean): OkHttpClient = tor.newBuilder().socketFactory(TorSocketFactory(second)).connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS)).build()
+    /** Ein Weg kann mitten in der Übertragung hängen bleiben. Bei [small] fällt das schnell auf, der nächste Versuch nimmt einen anderen. */
+    fun viaTor(second: Boolean, small: Boolean): OkHttpClient {
+        val wait = if (!small) 60L else if (second) 30L else 7L
+        return tor.newBuilder()
+            .readTimeout(wait, TimeUnit.SECONDS)
+            .writeTimeout(wait, TimeUnit.SECONDS)
+            .socketFactory(TorSocketFactory(second))
+            .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
+            .build()
+    }
 
     fun fresh(): OkHttpClient {
         val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }

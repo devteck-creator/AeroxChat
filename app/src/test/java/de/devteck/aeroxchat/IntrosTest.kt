@@ -102,6 +102,25 @@ class IntrosTest {
         assertEquals(Action.IGNORE, decide(note(Type.CANCEL), contact()))
     }
 
+    /** Der Ausweis aus der Anfrage ist schon da, aber erst nach unserer Annahme nimmt der Kontakt etwas an. */
+    @Test
+    fun nothingLeavesBeforeTheAcceptance() {
+        val now = 1_800_000_000_000L
+        fun route(i: Intro?, pass: Long = now) = de.devteck.aeroxchat.crypto.Passes.route(contact(intro = i).copy(sealedSender = true, passId = pass), now)
+        assertEquals(de.devteck.aeroxchat.crypto.Passes.Route.WAIT, route(Intro(peerRef = 7L, accepted = true)))
+        assertEquals(de.devteck.aeroxchat.crypto.Passes.Route.SEALED, route(Intro(peerRef = 7L, accepted = true, sentAt = 5L)))
+        assertEquals(de.devteck.aeroxchat.crypto.Passes.Route.WAIT, route(Intro(peerRef = 7L, accepted = true, sentAt = 5L), pass = 0L)) // ältere Version
+        assertEquals(de.devteck.aeroxchat.crypto.Passes.Route.SEALED, route(null))
+    }
+
+    @Test
+    fun introSurvivesSaving() {
+        val i = Intro(myRef = 1L, peerRef = 2L, accepted = true, invite = "i", bundle = "b", keys = "k", pass = "p", sentAt = 3L, tries = 4, replyId = 5L, dead = true)
+        assertEquals(i, Intro.fromJson(i.toJson()))
+        // Vor 2.5.0 gespeichert: ohne Ausweis.
+        assertEquals(i.copy(pass = ""), Intro.fromJson(org.json.JSONObject(i.toJson()).apply { remove("pass") }.toString()))
+    }
+
     // ---- Offener Weg
 
     @Test
@@ -142,7 +161,7 @@ class IntrosTest {
 
     @Test
     fun introSurvivesStorage() {
-        val i = Intro(1L, 2L, true, "a.b+/", "QUI=", "[K]", 3L, 4, 5L, true)
+        val i = Intro(1L, 2L, true, "a.b+/", "QUI=", "[K]", "[P]", 3L, 4, 5L, true)
         assertEquals(i, Intro.fromJson(i.toJson()))
         assertNull(Intro.fromJson("")); assertNull(Intro.fromJson("{kaputt"))
     }

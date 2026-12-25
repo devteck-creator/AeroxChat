@@ -1,6 +1,7 @@
 package de.devteck.aeroxchat.util
 
 import android.content.Context
+import de.devteck.aeroxchat.crypto.AeroxId
 import de.devteck.aeroxchat.crypto.ContactNote
 import de.devteck.aeroxchat.crypto.CryptoManager
 import de.devteck.aeroxchat.crypto.DeliveryPass
@@ -20,6 +21,7 @@ import de.devteck.aeroxchat.network.SecureNetworkClient
 import de.devteck.aeroxchat.network.SendError
 import de.devteck.aeroxchat.network.SendFailedException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -28,8 +30,9 @@ import java.util.Base64
 /**
  * Kontaktaufnahme. Mit der Einladung aus dem QR-Code läuft sie ohne lesbare Absenderangabe (docs/sealed-sender.md):
  *
- * A scannt B und schickt Anfrage + Startpaket + eigene Einladung. B nimmt an und schickt an diese Einladung eine AX5-Nachricht
- * mit seinem Zustellausweis. A antwortet mit Profil und eigenem Ausweis. Anfrage und Annahme werden wiederholt, bis eine Antwort da ist.
+ * A scannt B und schickt Anfrage + Startpaket + eigene Einladung + eigenen Zustellausweis. B nimmt an und schickt an diese Einladung
+ * eine AX5-Nachricht mit seinem Ausweis, gleich danach sein Profil. A antwortet mit seinem Profil und noch einmal mit dem Ausweis
+ * (Versionen vor 2.5.0 lesen ihn nur dort). Anfrage und Annahme werden wiederholt, bis eine Antwort da ist.
  *
  * Ohne Einladung (eingetippte ID, ältere Version, abgelaufener Code) bleibt der offene Weg, siehe [Handshake]. Die Oberfläche fragt vorher.
  */
@@ -44,8 +47,9 @@ object Intros {
 
     enum class Sent { OK, LATER, CODE_INVALID }
 
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
-    private val lastTry = HashMap<String, Long>()
+    private val lastTry = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     // ---- Entscheidungen (reine Funktionen, per Unit-Test geprüft) ---------------------------------------------
 
@@ -68,8 +72,8 @@ object Intros {
 
     /** [answer]: frühere Antwort auf diese Anfrage. [waiting]: Zahl der gerade angezeigten Anfragen. */
     fun decide(note: ContactNote.Note, contact: Contact?, answer: String?, waiting: Int): Action {
-        // Ein bekannter Schlüssel wird nie ersetzt.
-        if (contact != null && contact.publicKeyBase64.isNotBlank() && contact.publicKeyBase64 != note.keyB64) return Action.IGNORE
+        // Ein bekannter Schlüssel wird nie ersetzt, und der erste muss zur eingegebenen langen ID passen.
+        if (contact != null && !AeroxId.accepts(contact, note.keyB64)) return Action.IGNORE
         val intro = contact?.intro
         return when (note.type) {
             ContactNote.Type.REQUEST -> when {
@@ -127,6 +131,9 @@ object Intros {
         return i.sentAt == 0L || i.sentAt > now || now - i.sentAt >= gap(i.tries)
     }
 
+    /** Das Netz ist wieder da: Anfragen und Annahmen, die eben noch scheiterten, gleich wieder versuchen. */
+    fun networkBack() = lastTry.clear()
+
     fun inviteId(short: String): Long = short.substringBefore('.').toLongOrNull(36) ?: 0L
 
     fun canUse(short: String, now: Long = System.currentTimeMillis()): Boolean = short.isNotBlank() && Invitation.isUsable(inviteId(short), now)
@@ -160,13 +167,16 @@ object Intros {
 
     private fun myKey(): String = CryptoManager.getPublicKeyBase64(CryptoManager.getKeyPair()!!.public)
 
+    private fun myName(context: Context): String = ContactNote.cleanName(
+        context.applicationContext.getSharedPreferences("trivor_profile_prefs", Context.MODE_PRIVATE).getString("display_name", null).orEmpty()
+    )
+
     private fun buildRequest(context: Context, contact: Contact, intro: Intro, myId: String): EncryptedMessageEnvelope? {
         val id = RatchetStore.key(contact.trivorId)
         val bundle = synchronized(Vault.gate) { RatchetStore.of(context, id, contact.publicKeyBase64).createBundle(id) }
-        val name = context.applicationContext.getSharedPreferences("trivor_profile_prefs", Context.MODE_PRIVATE).getString("display_name", null).orEmpty()
         return wrap(contact.trivorId, contact.publicKeyBase64, intro.invite, myId, ContactNote.Note(
-            ContactNote.Type.REQUEST, myId, myKey(), intro.myRef, ContactNote.cleanName(name), E2ee.keysMessageText(context, myId),
-            Base64.getEncoder().encodeToString(bundle), Invites.current(context)
+            ContactNote.Type.REQUEST, myId, myKey(), intro.myRef, myName(context), E2ee.keysMessageText(context, myId),
+            Base64.getEncoder().encodeToString(bundle), Invites.current(context), pass = Passes.ring(context).current?.let { DeliveryPass.text(it) }.orEmpty()
         ))
     }
 
@@ -179,12 +189,24 @@ object Intros {
         val sealed = synchronized(Vault.gate) { RatchetStore.of(context, id, contact.publicKeyBase64).run { seal(id, content(plain, aad)) } }
         LocalStorageManager.setPassSent(context, contact.trivorId, pass.id, System.currentTimeMillis())
         return wrap(contact.trivorId, contact.publicKeyBase64, intro.invite, myId, ContactNote.Note(
-            ContactNote.Type.ACCEPT, myId, myKey(), intro.peerRef, keys = E2ee.keysMessageText(context, myId), messageId = messageId, sealed = sealed
+            ContactNote.Type.ACCEPT, myId, myKey(), intro.peerRef, myName(context), keys = E2ee.keysMessageText(context, myId), messageId = messageId, sealed = sealed
         ))
     }
 
     /** Schickt die offene Anfrage oder Annahme an diesen Kontakt (noch einmal). */
-    private suspend fun transmit(context: Context, client: SecureNetworkClient, myId: String, contactId: String): Sent = mutex.withLock {
+    private suspend fun transmit(context: Context, client: SecureNetworkClient, myId: String, contactId: String): Sent {
+        val sent = transmitNow(context, client, myId, contactId)
+        // Die Annahme ist draußen: Ab jetzt nimmt er unsere Nachrichten an, also Profil und Wartendes hinterher.
+        if (sent == Sent.OK) find(context, contactId)?.let {
+            if (it.intro?.accepted == true && Passes.route(it) == Passes.Route.SEALED) {
+                Outbox.force()
+                if (it.intro.tries == 1) scope.launch { try { Handshake.sendProfile(context, client, myId, it.trivorId) } catch (_: Exception) {} }
+            }
+        }
+        return sent
+    }
+
+    private suspend fun transmitNow(context: Context, client: SecureNetworkClient, myId: String, contactId: String): Sent = mutex.withLock {
         val contact = find(context, contactId) ?: return Sent.LATER
         val intro = contact.intro ?: return Sent.LATER
         lastTry[key(contactId)] = System.currentTimeMillis()
@@ -246,13 +268,17 @@ object Intros {
             ok
         }
         if (!ready) return@withContext false
+        val pass = if (sealed) peerPass(contact, intro!!.pass) else null
         LocalStorageManager.updateContact(context, contact.trivorId) {
             it.copy(
                 isPending = false, removedByPeer = false, isVerified = true, restartAsked = false, profileOwed = true,
                 lastMessage = "Chat gestartet", lastMessageTime = "Gerade eben",
                 ratchet = false, readsV4 = sealed || it.readsV4, readsV5 = sealed, capsSentAt = 0L,
-                sealedSender = sealed, passId = 0L, passSentId = 0L, passSentAt = 0L, passAckedId = 0L,
-                intro = if (sealed) intro!!.copy(accepted = true, bundle = "", keys = "", sentAt = 0L, tries = 0) else null
+                sealedSender = sealed, passSentId = 0L, passSentAt = 0L, passAckedId = 0L,
+                passId = pass?.id ?: 0L, passSig = pass?.sigB64.orEmpty(), passKeyBase64 = pass?.publicB64.orEmpty(), passSecretBase64 = pass?.secretB64.orEmpty(),
+                // Jede Version mit Einladungen bestätigt den Empfang.
+                sendsReceipts = sealed || it.sendsReceipts,
+                intro = if (sealed) intro!!.copy(accepted = true, bundle = "", keys = "", pass = "", sentAt = 0L, tries = 0) else null
             )
         }
         if (sealed) {
@@ -263,6 +289,13 @@ object Intros {
             Outbox.send(context, client, open(myId, contact.trivorId, Handshake.CONFIRM))
         }
         true
+    }
+
+    /** Zustellausweis aus der Anfrage. Sie ist von [contact] für uns unterschrieben, der Ausweis selbst auch. */
+    private fun peerPass(contact: Contact, text: String): DeliveryPass.Peer? = if (text.isBlank()) null else try {
+        DeliveryPass.parse(text, contact.trivorId, MessageCrypto.publicKeyFromX509(contact.publicKeyBase64))
+    } catch (_: Exception) {
+        null
     }
 
     suspend fun reject(context: Context, client: SecureNetworkClient, myId: String, contactId: String) = withContext(Dispatchers.IO) {
@@ -284,8 +317,14 @@ object Intros {
         val contact = find(context, contactId) ?: return@withContext
         val intro = contact.intro
         endRequest(context, contact.trivorId)
+        takeBackPass(context, intro)
         if (intro != null && intro.myRef > 0L) sendEnd(context, client, myId, contact, intro.invite, ContactNote.Type.CANCEL, intro.myRef)
         else Outbox.send(context, client, open(myId, contact.trivorId, "[TRIVOR_CANCEL_REQUEST]"))
+    }
+
+    /** Mit der Anfrage ging der eigene Ausweis mit. Wird kein Kontakt daraus, soll er nicht gültig bleiben. */
+    private fun takeBackPass(context: Context, intro: Intro?) {
+        if (intro != null && intro.myRef > 0L && intro.sentAt > 0L) Passes.revoke(context)
     }
 
     private suspend fun sendEnd(context: Context, client: SecureNetworkClient, myId: String, contact: Contact, invite: String, type: ContactNote.Type, ref: Long) {
@@ -363,7 +402,7 @@ object Intros {
             Action.IGNORE -> return NOTHING
             Action.ASK, Action.ASK_RESTART -> {
                 val shown = "${note.from} möchte dich hinzufügen"
-                val intro = Intro(myRef = contact?.intro?.myRef ?: 0L, peerRef = note.ref, invite = note.invite, bundle = note.bundle, keys = note.keys)
+                val intro = Intro(myRef = contact?.intro?.myRef ?: 0L, peerRef = note.ref, invite = note.invite, bundle = note.bundle, keys = note.keys, pass = note.pass)
                 if (contact == null) LocalStorageManager.addContact(context, Contact(
                     id = System.currentTimeMillis().toString(), name = note.name.ifBlank { "Kontakt ${note.from}" }, trivorId = note.from,
                     publicKeyBase64 = note.keyB64, lastMessage = shown, lastMessageTime = "Gerade eben", isPending = true, intro = intro
@@ -373,7 +412,7 @@ object Intros {
                 }
                 return Result(notify = "Neue Kontaktanfrage")
             }
-            Action.REFRESH -> LocalStorageManager.updateContact(context, note.from) { it.copy(intro = it.intro!!.copy(invite = note.invite, bundle = note.bundle, keys = note.keys)) }
+            Action.REFRESH -> LocalStorageManager.updateContact(context, note.from) { it.copy(intro = it.intro!!.copy(invite = note.invite, bundle = note.bundle, keys = note.keys, pass = note.pass)) }
             Action.ACCEPT_AGAIN -> {
                 // Er hat die Annahme nicht bekommen und schickt ein neues Startpaket. Ein altes wird dabei abgelehnt.
                 if (!E2ee.acceptBundle(context, contact!!, E2ee.BUNDLE + note.bundle + "]")) return NOTHING
@@ -401,15 +440,19 @@ object Intros {
                 Invites.setAnswer(context, note.from, contact!!.intro!!.peerRef, Invites.DONE)
                 LocalStorageManager.updateContact(context, note.from) {
                     it.copy(
+                        name = note.name.ifBlank { it.name },
                         isPending = false, removedByPeer = false, isVerified = true, publicKeyBase64 = note.keyB64, intro = null,
-                        readsV4 = true, readsV5 = true, sealedSender = true, passId = 0L, passSentId = 0L, passSentAt = 0L, passAckedId = 0L,
+                        readsV4 = true, readsV5 = true, sealedSender = true, sendsReceipts = true, passId = 0L, passSentId = 0L, passSentAt = 0L, passAckedId = 0L,
                         lastMessage = "Chat gestartet", lastMessageTime = "Gerade eben"
                     )
                 }
                 E2ee.applyKeys(context, note.from, note.keys)
-                return Result(notify = contact.name, message = message, activated = true, passAgain = true, sendNow = true)
+                return Result(notify = note.name.ifBlank { contact.name }, message = message, activated = true, passAgain = true, sendNow = true)
             }
-            Action.END -> endRequest(context, note.from)
+            Action.END -> {
+                endRequest(context, note.from)
+                if (note.type == ContactNote.Type.REJECT) takeBackPass(context, contact?.intro)
+            }
         }
         return NOTHING
     }

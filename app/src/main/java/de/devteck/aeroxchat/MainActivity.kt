@@ -33,6 +33,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         Vault.onForeground(de.devteck.aeroxchat.security.AppLockState.relockAfterMs)
         de.devteck.aeroxchat.security.AppLockState.onStart(LocalStorageManager.hasAppPin(this))
+        de.devteck.aeroxchat.tor.TorPaths.foreground(true)
     }
 
     /** Alle Kamera- und Dateiaufrufe laufen hier durch. */
@@ -45,6 +46,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        de.devteck.aeroxchat.tor.TorPaths.foreground(false)
         de.devteck.aeroxchat.security.AppLockState.onStop(isChangingConfigurations)
         if (!isChangingConfigurations) Vault.onBackground()
     }

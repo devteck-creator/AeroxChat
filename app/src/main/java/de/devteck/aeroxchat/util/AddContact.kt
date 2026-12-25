@@ -1,5 +1,6 @@
 package de.devteck.aeroxchat.util
 
+import de.devteck.aeroxchat.crypto.AeroxId
 import de.devteck.aeroxchat.model.Contact
 
 /**
@@ -23,8 +24,9 @@ object AddContact {
     /**
      * @param keyB64 Schlüssel aus dem QR-Code, sonst leer
      * @param verifiedNumber Sicherheitsnummer, wenn der Code persönlich mit der Kamera gescannt wurde, sonst leer
+     * @param fullId lange Aerox-ID, wenn sie eingegeben wurde, sonst leer
      */
-    fun plan(existing: Contact?, myId: String, id: String, name: String, keyB64: String, verifiedNumber: String, now: Long): Plan {
+    fun plan(existing: Contact?, myId: String, id: String, name: String, keyB64: String, verifiedNumber: String, now: Long, fullId: String = ""): Plan {
         if (id.equals(myId.trim(), ignoreCase = true)) return Plan.OwnId
         if (existing == null) {
             return Plan.Request(
@@ -36,14 +38,21 @@ object AddContact {
                     lastMessage = Handshake.WAITING,
                     lastMessageTime = "Gerade eben",
                     isPending = true,
-                    verifiedSafetyNumber = verifiedNumber
+                    verifiedSafetyNumber = verifiedNumber,
+                    fullId = fullId
                 )
             )
         }
+        // Lange ID und Schlüssel müssen zusammenpassen, egal in welcher Reihenfolge sie bekannt wurden.
+        if (fullId.isNotBlank() && existing.fullId.isNotBlank() && fullId != existing.fullId) return Plan.KeyConflict
+        val expected = existing.fullId.ifBlank { fullId }
+        if (listOf(keyB64, existing.publicKeyBase64).any { it.isNotBlank() && !AeroxId.fits(expected, it) }) return Plan.KeyConflict
         if (keyB64.isNotBlank() && existing.publicKeyBase64.isNotBlank() && keyB64 != existing.publicKeyBase64) return Plan.KeyConflict
         val merged = existing.copy(
+            name = if (existing.name == existing.trivorId) name.ifBlank { existing.name } else existing.name,
             publicKeyBase64 = existing.publicKeyBase64.ifBlank { keyB64 },
-            verifiedSafetyNumber = verifiedNumber.ifBlank { existing.verifiedSafetyNumber }
+            verifiedSafetyNumber = verifiedNumber.ifBlank { existing.verifiedSafetyNumber },
+            fullId = expected
         )
         val waitingForPeer = existing.isPending && existing.lastMessage.startsWith("Warte")
         val gone = existing.removedByPeer || !existing.isVerified

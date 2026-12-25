@@ -36,7 +36,10 @@ data class OnboardingUiState(
     val isRegistered: Boolean = false,
     val isLoggedIn: Boolean = false,
     val errorMessage: String? = null
-)
+) {
+    /** Die lange Aerox-ID, wie sie angezeigt und kopiert wird. */
+    val shownId: String get() = de.devteck.aeroxchat.crypto.AeroxId.full(publicKeyBase64).ifBlank { trivorId }
+}
 
 class OnboardingViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -215,7 +218,7 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
 
     private suspend fun drawQr(trivorId: String, pubKeyBase64: String): Bitmap? = withContext(Dispatchers.IO) {
         QrCodeGenerator.generateQrCode(
-            content = de.devteck.aeroxchat.crypto.ContactQr.encode(trivorId, pubKeyBase64, de.devteck.aeroxchat.crypto.Invites.current(getApplication())),
+            content = de.devteck.aeroxchat.crypto.ContactQr.encode(trivorId, pubKeyBase64, de.devteck.aeroxchat.crypto.Invites.current(getApplication()), prefs.getString("display_name", null).orEmpty()),
             sizePx = 900,
             // Dunkel auf weiß erkennen Kameras deutlich schneller als umgekehrt.
             foregroundColor = android.graphics.Color.BLACK,
@@ -301,7 +304,7 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
 
     fun copyIdToClipboard(context: Context) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val clip = ClipData.newPlainText("Aerox ID", _uiState.value.trivorId)
+        val clip = ClipData.newPlainText("Aerox ID", _uiState.value.shownId)
         clipboard.setPrimaryClip(clip)
     }
 
@@ -363,6 +366,7 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
         }
         prefs.edit { putString("display_name", trimmed) }
         _uiState.update { it.copy(displayName = trimmed, errorMessage = null) }
+        refreshQr() // der Name steht im Code
         context?.let { broadcastProfileUpdate(it) }
         return true
     }

@@ -80,4 +80,75 @@ class TorTest {
         assertFalse(SendStatus.isFailed(s))
         assertTrue(SendStatus.label(s).contains("Tor"))
     }
+
+    // ---- Netz weg und wieder da
+
+    @Test
+    fun onlyRealNetworkChangesCount() {
+        val s = de.devteck.aeroxchat.tor.NetworkState(online = true)
+        assertFalse(s.available("wlan"))      // war schon da
+        assertFalse(s.available("wlan"))
+        assertTrue(s.available("mobil"))      // Wechsel ohne Lücke
+        s.lost()
+        assertTrue(s.available("mobil"))      // Flugmodus
+        assertFalse(s.blocked(false)); assertFalse(s.blocked(true)); assertTrue(s.blocked(false)); assertFalse(s.blocked(false))
+        assertTrue(de.devteck.aeroxchat.tor.NetworkState(online = false).available("wlan")) // ohne Netz gestartet
+    }
+
+    // ---- Mehrere Wege nebeneinander
+
+    private fun race(vararg paths: () -> String, starts: List<Long> = listOf(0L, 100L, 200L), total: Long = 1_500L, late: MutableList<String> = mutableListOf()): String {
+        val n = java.util.concurrent.atomic.AtomicInteger(0)
+        return de.devteck.aeroxchat.tor.TorRace.first(starts, total, { synchronized(late) { late.add(it) } }) { paths[n.getAndIncrement()]() }
+    }
+
+    /** Nur ein hängender Weg lässt die Zugänge zum Server neu laden, ein schneller nie. */
+    @Test
+    fun onlyASlowPathIsReported() {
+        fun reports(firstMs: Long): Int {
+            val slow = java.util.concurrent.atomic.AtomicInteger(0)
+            val n = java.util.concurrent.atomic.AtomicInteger(0)
+            de.devteck.aeroxchat.tor.TorRace.first(listOf(0L, 300L), 3_000L, {}, { slow.incrementAndGet() }) {
+                if (n.getAndIncrement() == 0) Thread.sleep(firstMs)
+                "weg"
+            }
+            return slow.get()
+        }
+        assertEquals(0, reports(0))
+        assertEquals(1, reports(1_500))
+    }
+
+    @Test
+    fun fastPathNeedsNoSecond() {
+        val used = java.util.concurrent.atomic.AtomicInteger(0)
+        assertEquals("a", race({ used.incrementAndGet(); "a" }, { used.incrementAndGet(); "b" }))
+        Thread.sleep(250)
+        assertEquals(1, used.get())
+    }
+
+    @Test
+    fun hangingPathIsOvertakenAndClosed() {
+        val late = java.util.Collections.synchronizedList(mutableListOf<String>())
+        assertEquals("b", race({ Thread.sleep(500); "a" }, { "b" }, late = late))
+        Thread.sleep(700)
+        assertEquals(listOf("a"), late.toList())
+    }
+
+    @Test
+    fun failedPathStartsTheNextAtOnce() {
+        val t = System.nanoTime()
+        assertEquals("b", race({ throw de.devteck.aeroxchat.tor.TorUnavailableException("x", retry = true) }, { "b" }, starts = listOf(0L, 5_000L), total = 6_000L))
+        assertTrue((System.nanoTime() - t) / 1_000_000 < 3_000)
+    }
+
+    @Test
+    fun givesUpWhenTorIsDownOrNothingAnswers() {
+        val down = org.junit.Assert.assertThrows(de.devteck.aeroxchat.tor.TorUnavailableException::class.java) {
+            race({ throw de.devteck.aeroxchat.tor.TorUnavailableException("aus") }, { "b" })
+        }
+        assertEquals("aus", down.message)
+        org.junit.Assert.assertThrows(java.net.SocketTimeoutException::class.java) {
+            race({ Thread.sleep(900); "a" }, { Thread.sleep(900); "b" }, { Thread.sleep(900); "c" }, total = 400L)
+        }
+    }
 }

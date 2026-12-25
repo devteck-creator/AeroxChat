@@ -126,9 +126,10 @@ Danach in jedem Endpunkt `request.state.aerox_id` gegen `senderId` / `recipientI
 Für den WebSocket-Handshake gilt dasselbe (Header im Upgrade-Request); BaseHTTPMiddleware erfasst WebSockets nicht,
 dort die Prüfung direkt im Endpunkt vor `accept()` aufrufen.
 
-## Grenzen (bleiben bis Phase 2d)
+## Grenzen
 
-- Die ID hat nur 48 Bit. Wer eine ID *vor* ihrer ersten Nutzung per Schlüssel-Suche nachbaut, kann sie belegen.
-  Punkt 5 schützt bereits registrierte IDs. Dauerhaft hilft nur eine längere ID (Teil der neuen Verschlüsselung).
-- Inhalte sind weiterhin nicht Ende-zu-Ende verschlüsselt (Phase 2d).
-- Der Server sieht weiterhin Absender, Empfänger und Zeitpunkt.
+- Die ID hat nur 48 Bit. Mit viel Rechenleistung lässt sich ein zweiter Schlüssel mit derselben ID finden. Punkt 5 schützt bekannte IDs,
+  aber nur bis zum nächsten Neustart des Servers, denn die Zuordnung liegt nur im RAM. Danach könnte jemand mit einem solchen Schlüssel die ID
+  zuerst belegen und den Besitzer aussperren. Nachrichten lesen kann er damit nicht. Dauerhaft hilft nur eine längere ID.
+- Dieses Verfahren regelt nur die Anmeldung. Die Inhalte sind davon unabhängig Ende-zu-Ende-verschlüsselt (Double Ratchet mit PQXDH über libsignal).
+- Bei angemeldeten Anfragen sieht der Server IP-Adresse, ID und Zeitpunkt. Was beim Senden verborgen bleibt, steht in `sealed-sender.md`.

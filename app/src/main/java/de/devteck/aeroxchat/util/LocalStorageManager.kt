@@ -264,7 +264,8 @@ object LocalStorageManager {
                     passSentAt = obj.optLong("passSentAt", 0L),
                     passAckedId = obj.optLong("passAckedId", 0L),
                     intro = de.devteck.aeroxchat.model.Intro.fromJson(obj.optString("intro", "")),
-                    restartAsked = obj.optBoolean("restartAsked", false)
+                    restartAsked = obj.optBoolean("restartAsked", false),
+                    fullId = obj.optString("fullId", "")
                 )
                 if (contact.id != "1" && contact.id != "2") {
                     contactsList.add(contact)
@@ -323,6 +324,7 @@ object LocalStorageManager {
                     put("passAckedId", contact.passAckedId)
                     contact.intro?.let { put("intro", it.toJson()) }
                     put("restartAsked", contact.restartAsked)
+                    if (contact.fullId.isNotBlank()) put("fullId", contact.fullId)
                 }
                 jsonArray.put(obj)
             }
@@ -490,7 +492,7 @@ object LocalStorageManager {
     @Synchronized
     fun getFormattedLastMessage(context: Context, contactTrivorId: String): String {
         val messages = getChatMessages(context, contactTrivorId)
-        val latest = messages.maxByOrNull { it.timestamp }
+        val latest = messages.sortedBy { it.timestamp }.lastOrNull()
         val detectedType = if (latest != null) detectMessageType(latest.msgType, latest.text) else "text"
         return when {
             latest == null -> "Chat gestartet"
@@ -751,7 +753,8 @@ object LocalStorageManager {
                         expiresAt = obj.optLong("expiresAt", 0L),
                         disappearMs = obj.optLong("disappearMs", 0L),
                         viewOnce = obj.optBoolean("viewOnce", false),
-                        viewed = obj.optBoolean("viewed", false)
+                        viewed = obj.optBoolean("viewed", false),
+                        sentAt = obj.optLong("sentAt", 0L)
                     )
                 )
             }
@@ -767,8 +770,7 @@ object LocalStorageManager {
         val messages = getChatMessages(context, contactTrivorId).toMutableList()
         val index = messages.indexOfFirst { it.id == message.id }
         if (index == -1) {
-            messages.add(withExpiry(context, contactTrivorId, message))
-            saveChatMessages(context, contactTrivorId, messages)
+            saveChatMessages(context, contactTrivorId, MessageOrder.insert(messages, withExpiry(context, contactTrivorId, message)))
         } else {
             val old = messages[index]
             messages[index] = message.copy(
@@ -814,8 +816,7 @@ object LocalStorageManager {
     }
 
     /** Ein bekannter Identitätsschlüssel (z. B. aus dem QR-Code) wird nie durch einen anderen ersetzt. */
-    private fun keyFits(contact: Contact, identityPubB64: String): Boolean =
-        contact.publicKeyBase64.isBlank() || contact.publicKeyBase64 == identityPubB64
+    private fun keyFits(contact: Contact, identityPubB64: String): Boolean = de.devteck.aeroxchat.crypto.AeroxId.accepts(contact, identityPubB64)
 
     /** Speichert die geprüften Schlüssel eines Kontakts. */
     @Synchronized
@@ -953,6 +954,7 @@ object LocalStorageManager {
                     put("disappearMs", msg.disappearMs)
                     put("viewOnce", msg.viewOnce)
                     put("viewed", msg.viewed)
+                    if (msg.sentAt > 0L) put("sentAt", msg.sentAt)
                 }
                 jsonArray.put(obj)
             }

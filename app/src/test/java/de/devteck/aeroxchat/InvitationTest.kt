@@ -115,7 +115,7 @@ class InvitationTest {
 
     // ---- Unterschriebene Kontaktnachrichten
 
-    private val request = ContactNote.Note(ContactNote.Type.REQUEST, me, key, 77L, "Anna", "[TRIVOR_KEYS3:a:b:1:c]", "QUJD/+==", "abc.def")
+    private val request = ContactNote.Note(ContactNote.Type.REQUEST, me, key, 77L, "Anna", "[TRIVOR_KEYS3:a:b:1:c]", "QUJD/+==", "abc.def", pass = "[TRIVOR_PASS:1:a:b:c]")
 
     @Test
     fun noteRoundTrip() {
@@ -123,6 +123,20 @@ class InvitationTest {
         assertEquals(request, ContactNote.open(text, "aer-1111-2222-3333", me))
         val accept = ContactNote.Note(ContactNote.Type.ACCEPT, me, key, 77L, messageId = "m", sealed = "AX5.xx")
         assertEquals(accept, ContactNote.open(ContactNote.encode(accept, "AER-1111-2222-3333", identity.private), "AER-1111-2222-3333", me))
+    }
+
+    /** Mit Startpaket und Ausweis in echter Größe muss die Anfrage noch in die feste Hüllengröße passen. */
+    @Test
+    fun fullRequestFitsTheFixedSize() {
+        fun b64(n: Int) = Base64.getEncoder().encodeToString(ByteArray(n) { (it * 7).toByte() })
+        val pass = DeliveryPass.text(DeliveryPass.create(me, now, identity.private))
+        val n = ContactNote.Note(
+            ContactNote.Type.REQUEST, me, key, Long.MAX_VALUE, "ü".repeat(40), "[TRIVOR_KEYS3:${b64(91)}:${b64(91)}:$now:${b64(72)}]",
+            b64(2600), Invitation.encode(gen(now)), pass = pass
+        )
+        val text = ContactNote.encode(n, "AER-1111-2222-3333", identity.private)
+        assertTrue("${text.length}", text.toByteArray().size + 200 <= ContactNote.PLAIN_SIZE)
+        assertNotNull(DeliveryPass.parse(ContactNote.open(text, "AER-1111-2222-3333", me)!!.pass, me, identity.public))
     }
 
     @Test

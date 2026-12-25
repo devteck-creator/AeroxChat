@@ -33,6 +33,9 @@ object InviteText {
         /** Eine Einladung, aber unvollständig oder verändert. */
         object Damaged : Result()
 
+        /** Eine lange Aerox-ID mit Tippfehler oder fehlendem Teil. */
+        object BadId : Result()
+
         object None : Result()
     }
 
@@ -63,11 +66,30 @@ object InviteText {
         // Nicht auf die ID ausweichen: Sonst würde aus einer verborgenen Anfrage unbemerkt eine offene.
         if (damaged) return Result.Damaged
         if (raw.startsWith("{")) return ContactQr.parse(raw).let { if (it == ContactQr.Result.Invalid) Result.Damaged else Result.Found(it) }
-        val id = ID.find(raw) ?: return Result.None
-        return Result.Found(ContactQr.Result.IdOnly(id.groupValues.drop(1).joinToString("-", "AER-").uppercase(), ""))
+        val found = ID.find(raw) ?: return Result.None
+        val groups = GROUP.findAll(found.groupValues[1]).map { it.value.uppercase() }.toList()
+        if (groups.size >= FULL_GROUPS) {
+            val id = groups.take(FULL_GROUPS).joinToString("-", "AER-")
+            return if (AeroxId.isFull(id)) Result.Found(ContactQr.Result.IdOnly(AeroxId.short(id), "", id)) else Result.BadId
+        }
+        // Nie von einer unvollständigen langen auf die kurze ID ausweichen: Dann fehlte die Prüfung des Schlüssels.
+        if (groups.size > SHORT_GROUPS || CONTINUES.find(raw, found.range.last + 1)?.range?.first == found.range.last + 1) return Result.BadId
+        return Result.Found(ContactQr.Result.IdOnly(groups.joinToString("-", "AER-"), ""))
     }
 
-    private val ID = Regex("(?<![A-Za-z0-9])AER[-–— ]?([0-9A-F]{4})[-–— ]?([0-9A-F]{4})[-–— ]?([0-9A-F]{4})(?![A-Za-z0-9])", RegexOption.IGNORE_CASE)
+    private const val SHORT_GROUPS = 3
+    private const val FULL_GROUPS = 8
+
+    /** Obergrenze, damit ein absichtlich überlanger Text die Suche nicht zum Absturz bringt. */
+    private const val MAX_GROUPS = 9
+
+    /** Auch mit anderen Strichen, Leerzeichen, Zeilenumbruch oder ganz ohne Trennung, wie Menschen sie abtippen. */
+    private const val BREAK = "(?:\\s{0,2}[-–—]\\s{0,2}|\\s{1,2})?"
+    private val GROUP = Regex("[0-9A-F]{4}", RegexOption.IGNORE_CASE)
+    private val ID = Regex("(?<![A-Za-z0-9])AER((?:$BREAK[0-9A-F]{4}){$SHORT_GROUPS,$MAX_GROUPS})(?![A-Za-z0-9])", RegexOption.IGNORE_CASE)
+
+    /** Nach drei Gruppen geht es weiter: mit einem Strich oder mit vier Zeichen, die nach einer vertippten Gruppe aussehen. */
+    private val CONTINUES = Regex("\\s{0,2}[-–—]\\s{0,2}[A-Za-z0-9]|\\s{1,2}(?=[A-Za-z]{0,3}[0-9])[A-Za-z0-9]{4}(?![A-Za-z0-9])")
 
     private fun decode(text: String, from: Int): ContactQr.Result.Full? = try {
         val chars = StringBuilder(CHARS)

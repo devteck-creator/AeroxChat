@@ -41,9 +41,84 @@ internal object Socks5 {
     }
 }
 
+/**
+ * Einzelne Wege durch Tor bleiben hängen. Antwortet einer nicht zügig, beginnt daneben ein zweiter und dritter, der schnellste zählt.
+ * Ohne Android-Klassen, per Unit-Test geprüft.
+ */
+internal object TorRace {
+    val STARTS_MS = listOf(0L, 6_000L, 13_000L)
+
+    /**
+     * [discard] bekommt jede Verbindung, die zu spät fertig wurde. Übertragen wird nur über die eine, die zurückkommt.
+     * [slow] läuft, bevor ein weiterer Weg beginnt, weil die bisherigen zu lange brauchen.
+     */
+    fun <T : Any> first(starts: List<Long>, totalMs: Long, discard: (T) -> Unit, slow: () -> Unit = {}, open: () -> T): T {
+        val results = java.util.concurrent.LinkedBlockingQueue<Result<T>>()
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        val begin = System.nanoTime()
+        fun elapsed() = (System.nanoTime() - begin) / 1_000_000
+        var started = 0
+        var running = 0
+        var last: Throwable? = null
+        try {
+            while (true) {
+                if (started < starts.size && (running == 0 || elapsed() >= starts[started])) {
+                    if (running > 0) slow()
+                    started++
+                    running++
+                    kotlin.concurrent.thread(name = "tor-weg", isDaemon = true) {
+                        val r = runCatching(open)
+                        synchronized(done) { if (done.get()) r.onSuccess(discard) else results.add(r) }
+                    }
+                }
+                if (running == 0) throw last!!
+                val until = if (started < starts.size) minOf(starts[started], totalMs) else totalMs
+                val r = results.poll((until - elapsed()).coerceAtLeast(1L), java.util.concurrent.TimeUnit.MILLISECONDS)
+                if (r != null) {
+                    running--
+                    r.onSuccess { return it }
+                    last = r.exceptionOrNull()
+                    // Tor selbst läuft nicht: Weitere Wege helfen nicht.
+                    if (last is TorUnavailableException && !last.retry) throw last
+                } else if (elapsed() >= totalMs) throw java.net.SocketTimeoutException("kein Weg")
+            }
+        } finally {
+            synchronized(done) {
+                done.set(true)
+                results.forEach { it.onSuccess(discard) }
+            }
+        }
+    }
+}
+
+/** Neuer eigener Weg durch Tor zum Server. [opened] bekommt die Verbindung vor dem Aufbau, damit sie sich abbrechen lässt. */
+internal fun connectPath(connectMs: Int, opened: (LocalSocket) -> Unit = {}): LocalSocket {
+    val s = Tor.open()
+    try {
+        opened(s)
+        s.soTimeout = connectMs
+        Socks5.connect(s.inputStream, s.outputStream, Onion.HOST, Onion.PORT, ByteArray(16).also { SecureRandom().nextBytes(it) })
+        return s
+    } catch (e: TorUnavailableException) {
+        shut(s)
+        throw e
+    } catch (e: IOException) {
+        shut(s)
+        throw TorUnavailableException("Tor antwortet nicht: ${e.javaClass.simpleName}", retry = true)
+    }
+}
+
+internal fun shut(s: LocalSocket) {
+    // Weckt auch einen Lesevorgang, der gerade wartet. close allein tut das bei diesen Verbindungen nicht.
+    try { s.shutdownInput() } catch (_: IOException) {}
+    try { s.shutdownOutput() } catch (_: IOException) {}
+    try { s.close() } catch (_: IOException) {}
+}
+
 /** Verbindung über Tor zum Onion-Dienst des Servers. Ein anderes Ziel ist nicht vorgesehen. */
 internal class TorSocket(private val connectMs: Int) : Socket() {
     private var socket: LocalSocket? = null
+    private val opening = ArrayList<LocalSocket>()
 
     @Volatile
     private var closed = false
@@ -53,14 +128,16 @@ internal class TorSocket(private val connectMs: Int) : Socket() {
 
     override fun connect(endpoint: SocketAddress?, timeout: Int) {
         try {
-            val s = Tor.open()
-            synchronized(this) { socket = s }
+            val s = TorPaths.take() ?: TorRace.first(TorRace.STARTS_MS, connectMs.toLong(), ::shut, Tor::slow) { path() }
+            val late = synchronized(this) {
+                socket = s
+                opening.filter { it !== s }.also { opening.clear() }
+            }
+            late.forEach(::shut)
             if (closed) {
                 close()
                 throw SocketException("geschlossen")
             }
-            s.soTimeout = connectMs
-            Socks5.connect(s.inputStream, s.outputStream, Onion.HOST, Onion.PORT, ByteArray(16).also { SecureRandom().nextBytes(it) })
             s.soTimeout = this.timeout
         } catch (e: TorUnavailableException) {
             close()
@@ -70,6 +147,12 @@ internal class TorSocket(private val connectMs: Int) : Socket() {
             // Einzelne Wege bleiben hängen: Ein neuer klappt meist sofort.
             throw TorUnavailableException("Tor antwortet nicht: ${e.javaClass.simpleName}", retry = true)
         }
+    }
+
+    /** Ein eigener Weg zum Server. */
+    private fun path(): LocalSocket = connectPath(connectMs) { s ->
+        val wanted = synchronized(this) { (!closed && socket == null).also { if (it) opening.add(s) } }
+        if (!wanted) throw SocketException("geschlossen")
     }
 
     private fun open(): LocalSocket = socket?.takeIf { !closed } ?: throw SocketException("nicht verbunden")
@@ -88,14 +171,11 @@ internal class TorSocket(private val connectMs: Int) : Socket() {
     override fun setTcpNoDelay(on: Boolean) {}
 
     override fun close() {
-        closed = true
-        val s = synchronized(this) { socket } ?: return
-        // Weckt auch einen Lesevorgang, der gerade wartet. close allein tut das bei diesen Verbindungen nicht.
-        try { s.shutdownInput() } catch (_: IOException) {}
-        try { s.shutdownOutput() } catch (_: IOException) {}
-        try { s.close() } catch (_: IOException) {}
+        synchronized(this) {
+            closed = true
+            (opening + listOfNotNull(socket)).also { opening.clear() }
+        }.forEach(::shut)
     }
-
 }
 
 /** Der zweite Versuch wartet länger: Der allererste Start lädt das Verzeichnis des Tor-Netzes, das kann über eine halbe Minute dauern. */

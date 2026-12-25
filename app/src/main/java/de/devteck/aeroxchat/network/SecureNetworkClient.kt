@@ -38,12 +38,18 @@ data class EncryptedMessageEnvelope(
     val sealedHead: String = "",
     val bodyAt: Int = 0,
     /** Eingehend: kam über die eigene Einladung (QR-Code) und enthält eine ContactNote. */
-    val viaInvite: Boolean = false
+    val viaInvite: Boolean = false,
+    /** Wann der Absender geschrieben hat. Reist nur im verschlüsselten Inhalt mit, siehe MessageOrder. 0 = unbekannt. */
+    val sentAt: Long = 0L
 )
 
 class SecureNetworkClient(
     private val baseUrl: String = "https://trivor.devteck.de/api/v1"
 ) {
+
+    private companion object {
+        const val SMALL = 128 * 1024
+    }
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
@@ -65,6 +71,11 @@ class SecureNetworkClient(
             addInterceptor(loggingInterceptor)
         }
     }.build()
+
+    /** Ungenutzte Verbindungen aus dem alten Netz wegwerfen: Die nächste Anfrage hinge sonst bis zum Zeitablauf daran. */
+    fun networkBack() {
+        okHttpClient.connectionPool.evictAll()
+    }
 
     /**
      * Registers the user on the vServer: POST /auth/register
@@ -107,6 +118,8 @@ class SecureNetworkClient(
         var lastException: Exception? = null
         for (attempt in 1..3) {
             val viaTor = sealed && Tor.inUse()
+            // Ohne Netz hinge der Versuch bis zu einer Minute in Tor und hielte danach alles andere auf.
+            if (viaTor && !Tor.hasNetwork()) return@withContext Result.failure(SendFailedException(SendError.OTHER, "kein Netz"))
             try {
                 if (viaTor && Tor.justFailed()) throw TorUnavailableException("eben nicht erreichbar")
                 val fields = if (sealed) JSONObject().apply {
@@ -129,7 +142,7 @@ class SecureNetworkClient(
                     .build()
 
                 // Ohne Absenderangabe nie über die angemeldete Verbindung: Daran wäre der Absender zu erkennen.
-                (if (viaTor) AnonymousClient.viaTor(second = attempt > 1) else if (sealed) AnonymousClient.fresh() else okHttpClient).newCall(request).execute().use { response ->
+                (if (viaTor) AnonymousClient.viaTor(second = attempt > 1, small = envelope.encryptedPayloadBase64.length <= SMALL) else if (sealed) AnonymousClient.fresh() else okHttpClient).newCall(request).execute().use { response ->
                     if (response.isSuccessful) {
                         return@withContext Result.success(true)
                     } else {

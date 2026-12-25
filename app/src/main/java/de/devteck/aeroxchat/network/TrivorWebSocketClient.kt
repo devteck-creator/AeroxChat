@@ -20,6 +20,26 @@ class TrivorWebSocketClient(
     var isConnected: Boolean = false
         private set
 
+    @Volatile
+    var connectedAt: Long = 0L
+        private set
+
+    /** Nummern der zuletzt hierüber empfangenen Nachrichten. */
+    private val pushed = object : LinkedHashMap<String, Unit>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Unit>?): Boolean = size > 500
+    }
+
+    fun wasPushed(messageId: String): Boolean = synchronized(pushed) { pushed.containsKey(messageId) }
+
+    private val wake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+
+    /** Verbindung neu aufbauen, ohne Wartezeit. */
+    fun reconnect() {
+        reconnectAttempt = 0
+        wake.trySend(Unit)
+        webSocket?.cancel()
+    }
+
     private val client = OkHttpClient.Builder()
         .certificatePinner(Pins.pinner())
         .pingInterval(30, TimeUnit.SECONDS)
@@ -32,6 +52,7 @@ class TrivorWebSocketClient(
     private var webSocket: WebSocket? = null
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var isRunning = false
+    @Volatile
     private var reconnectAttempt = 0
 
     fun start() {
@@ -49,7 +70,7 @@ class TrivorWebSocketClient(
                 val backoffDelay = min(1000L * (1 shl reconnectAttempt), 30000L)
                 reconnectAttempt++
                 Log.d("TrivorWebSocket", "Reconnecting in ${backoffDelay / 1000}s (Attempt $reconnectAttempt)...")
-                delay(backoffDelay)
+                withTimeoutOrNull(backoffDelay) { wake.receive() }
             }
         }
     }
@@ -66,6 +87,7 @@ class TrivorWebSocketClient(
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 Log.d("TrivorWebSocket", "WebSocket connected successfully for $trivorId")
                 reconnectAttempt = 0 // Reset backoff on successful connection
+                connectedAt = System.currentTimeMillis()
                 isConnected = true
                 onConnected()
             }
@@ -91,6 +113,7 @@ class TrivorWebSocketClient(
                             msgType = msgType,
                             durationMs = durationMs
                         )
+                        synchronized(pushed) { pushed[envelope.messageId] = Unit }
                         onMessageReceived(envelope)
                     }
                 } catch (e: Exception) {

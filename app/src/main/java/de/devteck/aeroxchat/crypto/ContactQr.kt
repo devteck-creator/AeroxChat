@@ -11,6 +11,7 @@ import java.util.Base64
  * finden. Deshalb steht der ganze Schlüssel im Code: Wer ihn scannt, akzeptiert danach nur noch genau diesen.
  *
  * Dazu kommt ab 2.2.0 die [Invitation] ("i"). Ältere App-Versionen lesen den Code trotzdem und überspringen sie.
+ * Ab 2.5.0 steht auch der Name darin, soweit er ohne größere Kästchenzahl passt. Den ganzen schickt die App beim Annehmen.
  *
  * Das Format {"id":...,"key":...} lesen auch ältere App-Versionen. Reine Funktionen, per Unit-Test geprüft.
  */
@@ -21,8 +22,8 @@ object ContactQr {
         /** ID und dazu passender Schlüssel. [invite]: Einladung in Kurzform, leer bei älteren Codes oder wenn sie nicht stimmt. */
         data class Full(val id: String, val name: String, val keyB64: String, val invite: String = "") : Result()
 
-        /** Code einer älteren App-Version: nur die ID, der Schlüssel kommt später über den Server. */
-        data class IdOnly(val id: String, val name: String) : Result()
+        /** Nur die ID, der Schlüssel kommt später über den Server. [fullId]: lange Form, leer, wenn nur die kurze bekannt ist. */
+        data class IdOnly(val id: String, val name: String, val fullId: String = "") : Result()
 
         /** Der Schlüssel im Code gehört nicht zur ID. */
         object KeyMismatch : Result()
@@ -31,18 +32,36 @@ object ContactQr {
     }
 
     // Von Hand gebaut: JSONObject würde "/" im Schlüssel maskieren und den Code unnötig vergrößern.
-    fun encode(id: String, keyB64: String, invite: String = ""): String =
-        "{\"id\":\"$id\",\"key\":\"$keyB64\"" + (if (invite.isEmpty()) "" else ",\"i\":\"$invite\"") + "}"
+    fun encode(id: String, keyB64: String, invite: String = "", name: String = ""): String {
+        val base = "{\"id\":\"$id\",\"key\":\"$keyB64\"" + (if (invite.isEmpty()) "" else ",\"i\":\"$invite\"")
+        val room = MAX_LENGTH - base.length - NAME_FIELD.length - 2
+        val shown = StringBuilder()
+        for (c in ContactNote.cleanName(name)) {
+            // Nur ASCII im Code, siehe QrCodeGenerator.
+            val next = if (c == '"' || c == '\\') "\\$c" else if (c in ' '..'~') "$c" else "\\u%04x".format(java.util.Locale.ROOT, c.code)
+            // Hälften eines Emojis gehören zusammen.
+            val need = if (c.isHighSurrogate()) next.length * 2 else next.length
+            if (shown.length + need > room) break
+            shown.append(next)
+        }
+        return base + (if (shown.isBlank()) "" else "$NAME_FIELD$shown\"") + "}"
+    }
+
+    private const val NAME_FIELD = ",\"name\":\""
+
+    /** So viele Zeichen passen in einen Code mit 65 × 65 Kästchen (Version 12, Stufe L). Größere sind schwerer zu scannen. */
+    internal const val MAX_LENGTH = 367
 
     fun parse(text: String): Result {
         val raw = text.trim()
         if (!raw.startsWith("{")) {
             val id = raw.uppercase()
+            if (AeroxId.isFull(id)) return Result.IdOnly(AeroxId.short(id), "", id)
             return if (ID.matches(id)) Result.IdOnly(id, "") else Result.Invalid
         }
         val json = try { JSONObject(raw) } catch (_: Exception) { return Result.Invalid }
         val id = json.optString("id", "").trim().uppercase()
-        val name = json.optString("name", "").trim()
+        val name = ContactNote.cleanName(json.optString("name", ""))
         val key = json.optString("key", "").trim()
         if (!ID.matches(id)) return Result.Invalid
         if (key.isEmpty()) return Result.IdOnly(id, name)

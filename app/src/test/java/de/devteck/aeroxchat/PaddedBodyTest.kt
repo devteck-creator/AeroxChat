@@ -13,6 +13,21 @@ import java.util.Base64
 import kotlin.random.Random
 
 class PaddedBodyTest {
+    @Test
+    fun writtenTimeTravelsBehindTheContent() {
+        val body = Body(Base64.getEncoder().encodeToString("Hallo".toByteArray()), "text", 0L, 1_790_000_000_123L)
+        val data = PaddedBody.encode(body)
+        assertEquals(1024, data.size)
+        assertEquals(body, PaddedBody.decode(data))
+        // Bis 2.4.0 kommen dort nur Nullen. Diese Versionen lesen auch nur bis zum Ende des Inhalts.
+        assertEquals(0L, PaddedBody.decode(PaddedBody.encode(body.copy(sentAt = 0L))).sentAt)
+        // Randfall: genau kein Platz mehr hinter dem Inhalt.
+        for (n in 990..1024) Body(Base64.getEncoder().encodeToString(ByteArray(n) { 1 }), "text", 0L, 7L).let {
+            assertEquals(it, PaddedBody.decode(PaddedBody.encode(it)))
+            assertEquals(0L, PaddedBody.decode(PaddedBody.encode(it.copy(sentAt = 0L))).sentAt)
+        }
+    }
+
     private val alice = MessageCrypto.generateEncryptionKeyPair()
     private val alicePre = MessageCrypto.generateEncryptionKeyPair()
     private val bobPre = MessageCrypto.generateEncryptionKeyPair()

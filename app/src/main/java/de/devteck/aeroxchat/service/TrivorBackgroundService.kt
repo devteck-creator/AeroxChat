@@ -32,8 +32,11 @@ class TrivorBackgroundService : Service() {
     private var pollJob: Job? = null
     private var outboxJob: Job? = null
     private var announceJob: Job? = null
-    private var sendJob: Job? = null
-    private val outboxNow = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    /** Ausweise, Kontaktaufnahme, Nachrichten: getrennt, damit ein hängender Weg über Tor nicht alles andere aufhält. */
+    private val sendJobs = arrayOfNulls<Job>(3)
+    private val outboxNow = de.devteck.aeroxchat.util.Outbox.wake
+    /** Verborgene Nachrichten, die vor der Annahme eintrafen, zu der sie gehören. */
+    private val early = ArrayList<EncryptedMessageEnvelope>()
     private var networkCallback: android.net.ConnectivityManager.NetworkCallback? = null
     @Volatile
     private var forceOutbox = false
@@ -75,6 +78,8 @@ class TrivorBackgroundService : Service() {
         const val EXTRA_TRIVOR_ID = "extra_trivor_id"
         private const val POLL_CONNECTED_MS = 30_000L
         private const val POLL_OFFLINE_MS = 4_000L
+        /** So lange nach dem Verbinden wird öfter abgeholt: Der Server trägt eine alte Verbindung erst spät aus. */
+        private const val SETTLE_MS = 90_000L
         private const val TICK_MS = 3_000L
     }
 
@@ -101,6 +106,7 @@ class TrivorBackgroundService : Service() {
                 onConnected = {
                     pollNow.trySend(Unit)
                     reconnected = true
+                    forceOutbox = true // Jetzt geht das Netz sicher.
                     outboxNow.trySend(Unit)
                 },
                 passMin = { Passes.minimum(applicationContext) },
@@ -116,13 +122,19 @@ class TrivorBackgroundService : Service() {
                 val now = System.currentTimeMillis()
                 val connected = webSocketClient?.isConnected == true
                 // Mit offenem WebSocket genügt ein seltener Abgleich, sonst kurze Abstände.
-                val interval = if (connected) POLL_CONNECTED_MS else POLL_OFFLINE_MS
+                val settled = connected && now - (webSocketClient?.connectedAt ?: 0L) !in 0 until SETTLE_MS
+                val interval = if (settled) POLL_CONNECTED_MS else POLL_OFFLINE_MS
                 // Nicht nebenher abholen: Der Server liefert dieselbe Nachricht auf beiden Wegen, große Medien lägen doppelt im Speicher.
                 if (now - lastPoll >= interval && working.get() == 0) {
+                    val before = lastPoll
                     lastPoll = now
                     try {
                         networkClient.pollMessages(trivorId, Passes.minimum(applicationContext), de.devteck.aeroxchat.crypto.Invites.minimum(applicationContext)).onSuccess { envelopes ->
+                            val ws = webSocketClient
+                            // Seit dem letzten Abholen verbunden und trotzdem kam etwas nur hier an: Der Server kennt die Verbindung nicht mehr.
+                            val lost = settled && ws != null && ws.connectedAt < before && envelopes.any { it.messageId.isNotBlank() && !ws.wasPushed(it.messageId) }
                             envelopes.forEach { env -> processEnvelope(env) }
+                            if (lost) ws.reconnect()
                         }
                     } catch (_: Exception) {}
                 }
@@ -152,7 +164,9 @@ class TrivorBackgroundService : Service() {
                         try { LocalStorageManager.purgeExpiredMessages(applicationContext) } catch (_: Exception) {}
                     }
                     // Senden in einem eigenen Lauf: Über Tor kann es dauern, das Sperren des Tresors darf darauf nicht warten.
-                    if (sendJob?.isActive != true) sendJob = serviceScope.launch { sendDue(trivorId) }
+                    launchOnce(0) { Passes.distribute(applicationContext, networkClient, trivorId) }
+                    launchOnce(1) { de.devteck.aeroxchat.util.Intros.tick(applicationContext, networkClient, trivorId) }
+                    launchOnce(2) { sendDue() }
                     withTimeoutOrNull(TICK_MS) { outboxNow.receive() }
                 }
             }
@@ -165,13 +179,19 @@ class TrivorBackgroundService : Service() {
     private var lastResend = 0L
     private var torMisses = 0
 
-    /** Alles, was gerade zu senden ist. Läuft nie doppelt. */
-    private suspend fun sendDue(trivorId: String) {
-        try { if (!Vault.isLocked(applicationContext.filesDir)) Passes.distribute(applicationContext, networkClient, trivorId) } catch (_: Exception) {}
-        try { if (!Vault.isLocked(applicationContext.filesDir)) de.devteck.aeroxchat.util.Intros.tick(applicationContext, networkClient, trivorId) } catch (_: Exception) {}
+    /** Startet einen Sendelauf, wenn er nicht noch läuft. */
+    private fun launchOnce(which: Int, block: suspend () -> Unit) {
+        if (sendJobs[which]?.isActive == true) return
+        sendJobs[which] = serviceScope.launch {
+            try { if (which == 2 || !Vault.isLocked(applicationContext.filesDir)) block() } catch (_: Exception) {}
+        }
+    }
+
+    /** Warteschlange und unbestätigte Nachrichten. Läuft nie doppelt. */
+    private suspend fun sendDue() {
         try {
             if (de.devteck.aeroxchat.util.Outbox.hasPending(applicationContext)) {
-                val force = forceOutbox
+                val force = de.devteck.aeroxchat.util.Outbox.takeForced() || forceOutbox
                 forceOutbox = false
                 val left = de.devteck.aeroxchat.util.Outbox.flush(applicationContext, networkClient, force)
                 android.util.Log.d("Outbox", "Warteschlange: $left offen")
@@ -202,7 +222,20 @@ class TrivorBackgroundService : Service() {
         try {
             val cm = getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
             val cb = object : android.net.ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: android.net.Network) {
+                private val state = de.devteck.aeroxchat.tor.NetworkState(cm.activeNetwork != null)
+                override fun onAvailable(network: android.net.Network) = back(state.available(network))
+                override fun onBlockedStatusChanged(network: android.net.Network, blocked: Boolean) {
+                    if (state.blocked(blocked)) back(true)
+                }
+                override fun onLost(network: android.net.Network) = state.lost()
+
+                private fun back(changed: Boolean) {
+                    if (changed) {
+                        networkClient.networkBack()
+                        de.devteck.aeroxchat.tor.Tor.networkBack()
+                        de.devteck.aeroxchat.util.Intros.networkBack()
+                        webSocketClient?.reconnect()
+                    }
                     pollNow.trySend(Unit)
                     forceOutbox = true
                     outboxNow.trySend(Unit)
@@ -289,6 +322,11 @@ class TrivorBackgroundService : Service() {
     private fun handleEnvelope(received: EncryptedMessageEnvelope) {
         val rawEnv = Passes.unwrap(applicationContext, received) ?: return
         if (rawEnv.viaInvite) return handleIntro(rawEnv)
+        // Von jemandem, den wir selbst angefragt haben: Seine Annahme kommt gleich, erst danach ist das hier lesbar.
+        if (rawEnv.anonymous && waitsForAccept(rawEnv)) {
+            if (early.size < 20 && early.none { it.messageId == rawEnv.messageId }) early.add(rawEnv)
+            return
+        }
         try {
             openAndApply(rawEnv)
         } catch (_: OutOfMemoryError) {
@@ -298,12 +336,20 @@ class TrivorBackgroundService : Service() {
         }
     }
 
+    private fun waitsForAccept(env: EncryptedMessageEnvelope): Boolean = env.encryptedPayloadBase64.length < 200_000 &&
+        LocalStorageManager.getContacts(applicationContext).any { it.isPending && (it.intro?.myRef ?: 0L) > 0L && it.trivorId.equals(env.senderId.trim(), ignoreCase = true) }
+
     /** Anfrage, Annahme, Ablehnung oder Abbruch ohne lesbare Absenderangabe. */
     private fun handleIntro(env: EncryptedMessageEnvelope) {
         val r = de.devteck.aeroxchat.util.Intros.incoming(applicationContext, networkClient, env) { block ->
             serviceScope.launch { try { block() } catch (_: Exception) {} }
         }
         r.message?.let { openAndApply(it) }
+        if (r.activated) {
+            val now = early.filter { it.senderId.equals(env.senderId, ignoreCase = true) }
+            early.removeAll(now)
+            now.forEach { try { handleEnvelope(it) } catch (_: Exception) {} }
+        }
         if (r.passAgain) Passes.resend(applicationContext, env.senderId)
         r.notify?.let { NotificationHelper.showSecureNotification(applicationContext, it) }
         if (r.activated) serviceScope.launch { de.devteck.aeroxchat.util.Handshake.sendProfile(applicationContext, networkClient, env.recipientId, env.senderId) }
@@ -833,7 +879,8 @@ class TrivorBackgroundService : Service() {
                 replyToText = replyQuote,
                 msgType = detectedMsgType,
                 viewOnce = wire.once && (detectedMsgType == "image" || detectedMsgType == "video"),
-                durationMs = env.durationMs
+                durationMs = env.durationMs,
+                sentAt = env.sentAt
             )
             LocalStorageManager.saveChatMessage(applicationContext, env.senderId, chatMsg)
             if (rawEnv.messageId.isNotBlank()) {

@@ -28,7 +28,7 @@ object ContactNote {
         val from: String,
         val keyB64: String,
         val ref: Long,
-        /** Anfrage: selbst gewählter, unbewiesener Name. */
+        /** Anfrage und Annahme: selbst gewählter, unbewiesener Name. */
         val name: String = "",
         /** Anfrage und Annahme: eigener Empfangsschlüssel ("[TRIVOR_KEYS3:...]"). */
         val keys: String = "",
@@ -38,7 +38,9 @@ object ContactNote {
         val invite: String = "",
         /** Annahme: AX5-Nachricht mit dem Zustellausweis und ihre Nummer. */
         val messageId: String = "",
-        val sealed: String = ""
+        val sealed: String = "",
+        /** Anfrage: eigener Zustellausweis. Damit kann der Kontakt gleich nach dem Annehmen schreiben. */
+        val pass: String = ""
     )
 
     fun isNote(payload: String): Boolean = payload.startsWith(PREFIX)
@@ -47,7 +49,7 @@ object ContactNote {
 
     fun encode(n: Note, to: String, signingKey: PrivateKey): String {
         val json = JSONObject().put("t", n.type.name).put("from", n.from).put("key", n.keyB64).put("ref", n.ref).apply {
-            mapOf("name" to n.name, "keys" to n.keys, "bundle" to n.bundle, "inv" to n.invite, "mid" to n.messageId, "msg" to n.sealed)
+            mapOf("name" to n.name, "keys" to n.keys, "bundle" to n.bundle, "inv" to n.invite, "mid" to n.messageId, "msg" to n.sealed, "pass" to n.pass)
                 .forEach { (k, v) -> if (v.isNotEmpty()) put(k, v) }
         }.toString().replace("\\/", "/")
         val sig = Signature.getInstance("SHA256withECDSA").run { initSign(signingKey); update(signedBytes(to, json)); sign() }
@@ -69,7 +71,7 @@ object ContactNote {
         require(ok)
         val note = Note(
             Type.valueOf(o.getString("t")), from, key, o.getLong("ref"), cleanName(o.optString("name")),
-            o.optString("keys"), o.optString("bundle"), o.optString("inv"), o.optString("mid"), o.optString("msg")
+            o.optString("keys"), o.optString("bundle"), o.optString("inv"), o.optString("mid"), o.optString("msg"), o.optString("pass")
         )
         require(note.ref > 0L)
         note

@@ -7,6 +7,8 @@ import de.devteck.aeroxchat.network.EncryptedMessageEnvelope
 import de.devteck.aeroxchat.network.SecureNetworkClient
 import de.devteck.aeroxchat.network.SendError
 import de.devteck.aeroxchat.network.SendFailedException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -17,6 +19,8 @@ import java.io.File
 
 /** Regeln für Wiederholungen (reine Funktionen, per Unit-Test geprüft). */
 object OutboxPolicy {
+    /** So viele wartende Nachrichten gehen gleichzeitig hinaus, jede auf ihrem eigenen Weg. */
+    const val PARALLEL = 4
     const val MAX_AGE_MS = 24L * 60 * 60 * 1000
     private const val BASE_DELAY_MS = 3_000L
     private const val MAX_DELAY_MS = 5L * 60 * 1000
@@ -26,6 +30,12 @@ object OutboxPolicy {
         val shift = (attempts - 1).coerceIn(0, 10)
         return minOf(BASE_DELAY_MS shl shift, MAX_DELAY_MS)
     }
+
+    /** Fehlt nur das Netz oder Tor, zählt der Versuch nicht: Sonst wartet die Nachricht noch Minuten, nachdem alles wieder geht. */
+    fun nextAttempts(attempts: Int, noWay: Boolean): Int = if (noWay) minOf(attempts, NO_WAY_ATTEMPTS) else attempts + 1
+
+    /** Dann immer nur 3 s bis zum nächsten Versuch. */
+    private const val NO_WAY_ATTEMPTS = 1
 
     fun isExpired(createdAt: Long, now: Long): Boolean = now - createdAt > MAX_AGE_MS
 }
@@ -38,6 +48,19 @@ object Outbox {
 
     private const val FILE_NAME = "trivor_outbox.json"
     private const val SLOW_MS = 2_500L
+    private const val LARGE = 256 * 1024
+
+    /** Weckt den Hintergrunddienst: Wartendes kann jetzt hinaus, auch wenn es noch nicht wieder an der Reihe wäre. */
+    val wake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    private val forced = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    fun force() {
+        forced.set(true)
+        wake.trySend(Unit)
+    }
+
+    internal fun takeForced(): Boolean = forced.getAndSet(false)
+
     private val mutex = Mutex()
 
     data class Entry(
@@ -58,6 +81,7 @@ object Outbox {
         o.put("durationMs", env.durationMs)
         o.put("timestamp", env.timestamp)
         o.put("pass", env.pass)
+        if (env.sentAt > 0L) o.put("sentAt", env.sentAt)
         env.unwrapped?.let { inner -> o.put("unwrapped", JSONObject().also { write(it, inner) }) }
     }
 
@@ -72,6 +96,7 @@ object Outbox {
         msgType = o.optString("msgType", "text"),
         durationMs = o.optLong("durationMs", 0L),
         pass = o.optString("pass", ""),
+        sentAt = o.optLong("sentAt", 0L),
         unwrapped = o.optJSONObject("unwrapped")?.let { read(it) }
     )
 
@@ -142,7 +167,8 @@ object Outbox {
         contactId: String? = null,
         messageId: String? = null
     ): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        sendNow(context, client, envelope, contactId, messageId)
+        val sentAt = if (contactId == null || messageId == null) 0L else MessageOrder.sentAt(LocalStorageManager.getChatMessages(context, contactId), messageId)
+        sendNow(context, client, envelope.copy(sentAt = sentAt), contactId, messageId)
     }
 
     private suspend fun sendNow(
@@ -281,58 +307,64 @@ object Outbox {
             if (list.isEmpty()) return@withLock 0
             // Gesperrt fehlen Empfangsschlüssel und Verlauf: erst nach dem Entsperren senden.
             if (de.devteck.aeroxchat.crypto.Vault.isLocked(app.filesDir)) return@withLock list.size
-            val now = System.currentTimeMillis()
-            val remaining = mutableListOf<Entry>()
-            var changed = false
-            var torDown = false
-            val knownContacts = LocalStorageManager.getContacts(app).map { it.trivorId }.toSet()
-            for (e in list) {
-                if (OutboxPolicy.isExpired(e.createdAt, now)) {
-                    if (e.contactId != null && e.messageId != null) {
-                        LocalStorageManager.updateMessageSendStatus(app, e.contactId, e.messageId, "failed")
-                    }
-                    changed = true
-                    continue
-                }
-                if (e.contactId != null && e.messageId != null && e.contactId !in knownContacts) {
-                    changed = true // Kontakt wurde gelöscht: Chat-Nachricht nicht mehr zustellen
-                    continue
-                }
-                // Tor war eben nicht erreichbar oder die App wurde inzwischen gesperrt: den Rest beim nächsten Mal.
-                if (torDown || de.devteck.aeroxchat.crypto.Vault.isLocked(app.filesDir)) {
-                    remaining.add(e)
-                    continue
-                }
-                if (!force && e.nextAttemptAt > now) {
-                    remaining.add(e)
-                    continue
-                }
-                val error = transmit(app, client, e.envelope, tracked = e.contactId != null && e.messageId != null).error
-                if (error == SendError.NO_TOR) torDown = true
-                if (e.messageId != null && de.devteck.aeroxchat.crypto.Vault.isLocked(app.filesDir)) {
-                    // Während des Sendens gesperrt: Status nicht änderbar. Lieber doppelt senden als falsch anzeigen.
-                    remaining.add(e)
-                } else if (error == null) {
-                    if (e.contactId != null && e.messageId != null) {
-                        LocalStorageManager.updateMessageSendStatus(app, e.contactId, e.messageId, "sent")
-                    }
-                    changed = true
-                } else if (error == SendError.TOO_LARGE) {
-                    if (e.contactId != null && e.messageId != null) {
-                        LocalStorageManager.updateMessageSendStatus(app, e.contactId, e.messageId, SendStatus.FAILED_TOO_LARGE)
-                    }
-                    changed = true // nicht behalten: wird nie angenommen
-                } else {
-                    if (e.contactId != null && e.messageId != null) {
-                        LocalStorageManager.updateMessageSendStatus(app, e.contactId, e.messageId, SendStatus.pendingFor(error))
-                    }
-                    val attempts = e.attempts + 1
-                    remaining.add(e.copy(attempts = attempts, nextAttemptAt = now + OutboxPolicy.backoffMs(attempts)))
-                    changed = true
-                }
+            if (!de.devteck.aeroxchat.tor.Tor.hasNetwork()) return@withLock list.size
+            val run = Flush(app, client, force, System.currentTimeMillis(), LocalStorageManager.getContacts(app).map { it.trivorId }.toSet())
+            val after = batches(list, OutboxPolicy.PARALLEL).flatMap { batch ->
+                kotlinx.coroutines.coroutineScope { batch.map { e -> async { run.attempt(e) } }.awaitAll() }
             }
-            if (changed) save(app, remaining)
-            remaining.size
+            if (after != list.toList<Entry?>()) save(app, after.filterNotNull())
+            after.count { it != null }
+        }
+    }
+
+    /**
+     * Teilt die Warteschlange in Gruppen, die gleichzeitig hinausdürfen. Nur Chat-Nachrichten: Ihre Reihenfolge stellt der
+     * Empfänger her. Mitteilungen wie „bearbeitet“ oder „Chat geleert“ gehen allein, nach allem davor und vor allem danach.
+     * Große Medien ebenso, damit nicht mehrere zugleich im Speicher liegen.
+     */
+    internal fun batches(entries: List<Entry>, max: Int): List<List<Entry>> {
+        val out = mutableListOf<MutableList<Entry>>()
+        var open = false
+        for (e in entries) {
+            val alone = e.messageId == null || e.contactId == null || e.envelope.encryptedPayloadBase64.length > LARGE
+            if (alone || !open || out.last().size >= max) out.add(mutableListOf(e)) else out.last().add(e)
+            open = !alone
+        }
+        return out
+    }
+
+    private class Flush(val app: Context, val client: SecureNetworkClient, val force: Boolean, val now: Long, val knownContacts: Set<String>) {
+        private val torDown = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        /** Gibt zurück, was von dem Eintrag in der Warteschlange bleibt, null = nichts. */
+        suspend fun attempt(e: Entry): Entry? {
+            val tracked = e.contactId != null && e.messageId != null
+            fun status(value: String) {
+                if (tracked) LocalStorageManager.updateMessageSendStatus(app, e.contactId!!, e.messageId!!, value)
+            }
+            if (OutboxPolicy.isExpired(e.createdAt, now)) {
+                status("failed")
+                return null
+            }
+            if (tracked && e.contactId !in knownContacts) return null // Kontakt wurde gelöscht: Chat-Nachricht nicht mehr zustellen
+            // Tor war eben nicht erreichbar oder die App wurde inzwischen gesperrt: den Rest beim nächsten Mal.
+            if (torDown.get() || de.devteck.aeroxchat.crypto.Vault.isLocked(app.filesDir)) return e
+            if (!force && e.nextAttemptAt > now) return e
+            val error = transmit(app, client, e.envelope, tracked = tracked).error
+            if (error == SendError.NO_TOR) torDown.set(true)
+            // Während des Sendens gesperrt: Status nicht änderbar. Lieber doppelt senden als falsch anzeigen.
+            if (e.messageId != null && de.devteck.aeroxchat.crypto.Vault.isLocked(app.filesDir)) return e
+            if (error == null) {
+                status("sent")
+                return null
+            }
+            if (error == SendError.TOO_LARGE) {
+                status(SendStatus.FAILED_TOO_LARGE)
+                return null // nicht behalten: wird nie angenommen
+            }
+            status(SendStatus.pendingFor(error))
+            val attempts = OutboxPolicy.nextAttempts(e.attempts, noWay = error == SendError.NO_TOR || !de.devteck.aeroxchat.tor.Tor.hasNetwork())
+            return e.copy(attempts = attempts, nextAttemptAt = System.currentTimeMillis() + OutboxPolicy.backoffMs(attempts))
         }
     }
 

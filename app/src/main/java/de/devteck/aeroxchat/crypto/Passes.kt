@@ -89,6 +89,8 @@ object Passes {
     /** Wer einmal einen Ausweis geschickt hat, bekommt nie mehr Nachrichten mit offener Absenderangabe. */
     fun route(contact: Contact?, now: Long = System.currentTimeMillis()): Route = when {
         contact == null || !contact.sealedSender -> Route.OPEN
+        // Unsere Annahme ist noch nicht hinausgegangen: Vorher verwirft er alles andere von uns.
+        contact.intro?.let { it.accepted && it.sentAt == 0L } == true -> Route.WAIT
         DeliveryPass.isUsable(contact.passId, now) && contact.publicKeyBase64.isNotBlank() -> Route.SEALED
         else -> Route.WAIT
     }

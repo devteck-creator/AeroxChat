@@ -301,7 +301,7 @@ object E2ee {
             val ready = try { hasSession(context, contact) } catch (_: Exception) { return null }
             if (ready) return try {
                 val out = env.copy(msgType = PaddedBody.outerType(env.msgType), durationMs = 0L)
-                val plain = PaddedBody.encode(PaddedBody.Body(env.encryptedPayloadBase64, env.msgType, env.durationMs))
+                val plain = PaddedBody.encode(PaddedBody.Body(env.encryptedPayloadBase64, env.msgType, env.durationMs, env.sentAt))
                 val aad = MessageCrypto.aad(out.senderId, out.recipientId, out.messageId, out.msgType)
                 val content = RatchetStore.of(context, contact.trivorId, contact.publicKeyBase64).content(plain, aad)
                 out.copy(encryptedPayloadBase64 = content.pack())
@@ -331,7 +331,7 @@ object E2ee {
             // Kann der Kontakt AX4 lesen, stehen Art und Dauer nur noch im verschlüsselten, aufgefüllten Inhalt.
             val padded = usable && contact!!.readsV4
             val out = if (padded) env.copy(msgType = PaddedBody.outerType(env.msgType), durationMs = 0L) else env
-            val plain = if (padded) PaddedBody.encode(PaddedBody.Body(env.encryptedPayloadBase64, env.msgType, env.durationMs))
+            val plain = if (padded) PaddedBody.encode(PaddedBody.Body(env.encryptedPayloadBase64, env.msgType, env.durationMs, env.sentAt))
                         else env.encryptedPayloadBase64.toByteArray(Charsets.UTF_8)
             val aad = MessageCrypto.aad(out.senderId, out.recipientId, out.messageId, out.msgType)
             val blob = if (usable) {
@@ -411,7 +411,7 @@ object E2ee {
                         val body = PaddedBody.decode(opened.plain)
                         // Wer AX4 schickt, kann es auch lesen.
                         if (!contact.readsV4) LocalStorageManager.setReadsV4(context, contact.trivorId)
-                        return Incoming.Ok(env.copy(encryptedPayloadBase64 = body.payloadB64, msgType = body.msgType, durationMs = body.durationMs))
+                        return Incoming.Ok(env.copy(encryptedPayloadBase64 = body.payloadB64, msgType = body.msgType, durationMs = body.durationMs, sentAt = body.sentAt))
                     }
                     opened.plain
                 } else {
@@ -452,7 +452,7 @@ object E2ee {
             }
             val body = PaddedBody.decode(opened.value)
             if (!contact.ratchet) LocalStorageManager.setReadsV5(context, contact.trivorId, running = true)
-            Incoming.Ok(env.copy(encryptedPayloadBase64 = body.payloadB64, msgType = body.msgType, durationMs = body.durationMs), opened.commit)
+            Incoming.Ok(env.copy(encryptedPayloadBase64 = body.payloadB64, msgType = body.msgType, durationMs = body.durationMs, sentAt = body.sentAt), opened.commit)
         } catch (e: VaultLockedException) {
             throw e
         } catch (_: Ratchet.Duplicate) {
@@ -493,6 +493,11 @@ object E2ee {
             val valid = if (rotating) MessageCrypto.verifyPreKey(env.senderId, keyId, encPubB64, sig, idKey)
                         else MessageCrypto.verifyKeyBinding(env.senderId, encPubB64, sig, idKey)
             if (!valid) return
+            if (!AeroxId.fits(contact.fullId, idPubB64)) {
+                // Die App fragt weiter nach dem richtigen Schlüssel. Die Warnung steht trotzdem nur einmal im Chat.
+                if (LocalStorageManager.getChatMessages(context, contact.trivorId).none { it.text == WRONG_KEY }) notice(context, contact.trivorId, WRONG_KEY)
+                return
+            }
             // Fehlt noch sein Ausweis, ist die Anfrage erst halb beantwortet.
             if (Passes.route(contact) != Passes.Route.WAIT) requestAnswered(contact.trivorId)
             MessageCrypto.publicKeyFromX509(encPubB64) // muss ein gültiger Schlüssel sein
@@ -506,6 +511,9 @@ object E2ee {
         } catch (_: Exception) {
         }
     }
+
+    private const val WRONG_KEY = "Achtung: Der Schlüssel, der für diesen Kontakt ankam, gehört nicht zu der langen Aerox-ID, die du eingegeben hast. " +
+        "Er wurde nicht übernommen. Möglich ist, dass sich jemand als dein Kontakt ausgibt. Klärt das persönlich, bevor ihr weiterschreibt."
 
     /** Warnhinweis im Chat, höchstens einmal pro Minute und Kontakt. */
     fun notice(context: Context, contactId: String, text: String) {

@@ -28,14 +28,21 @@ object Photo {
         return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(degrees) }, true)
     }
 
+    private const val MAX_SIDE = 1600
+    private const val QUALITY = 80
+
     /**
-     * Für frisch aufgenommene Fotos: aufrecht neu speichern. Dabei fallen alle Metadaten weg
+     * Für frisch aufgenommene Fotos: aufrecht und verkleinert neu speichern, in voller Größe dauert der Weg durch Tor zu lange. Dabei fallen alle Metadaten weg
      * (auch ein Aufnahmeort, falls die Kamera-App einen eingetragen hat).
      */
     fun uprightWithoutMetadata(bytes: ByteArray): ByteArray {
-        val bitmap = decodeUpright(bytes) ?: throw IllegalStateException("Foto nicht lesbar")
+        val full = decodeUpright(bytes) ?: throw IllegalStateException("Foto nicht lesbar")
+        val scale = MAX_SIDE.toFloat() / maxOf(full.width, full.height)
+        val bitmap = if (scale >= 1f) full else
+            Bitmap.createScaledBitmap(full, (full.width * scale).toInt().coerceAtLeast(1), (full.height * scale).toInt().coerceAtLeast(1), true)
+        if (bitmap !== full) full.recycle()
         val out = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+        bitmap.compress(Bitmap.CompressFormat.JPEG, QUALITY, out)
         bitmap.recycle()
         return out.toByteArray()
     }

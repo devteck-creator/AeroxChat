@@ -60,6 +60,33 @@ class ContactQrTest {
         assertEquals(bob.key, json.optString("key", ""))
     }
 
+    /** Der Name steht im Code, macht ihn aber nie größer als 65 × 65 Kästchen und enthält nur ASCII. */
+    @Test
+    fun nameIsInTheCodeWithoutMakingItBigger() {
+        val invite = "abcdefgh." + "A".repeat(151) // so lang wie eine echte, siehe InviteTextTest
+        fun name(n: String): String {
+            val text = ContactQr.encode(bob.id, bob.key, invite, n)
+            assertTrue("$n: ${text.length}", text.length <= ContactQr.MAX_LENGTH && text.all { it in ' '..'~' })
+            val m = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.L, EncodeHintType.MARGIN to 0))
+            assertTrue("$n: ${m.width}", m.width <= 65)
+            return (ContactQr.parse(text) as ContactQr.Result.Full).name
+        }
+        assertEquals("Leon", name("Leon"))
+        assertEquals("Jörg", name("Jörg"))
+        assertEquals("A\"b\\c", name("A\"b\\c"))
+        assertEquals("", name(""))
+        assertTrue("Maximiliane Musterfrau".startsWith(name("Maximiliane Musterfrau")))
+        val emoji = name("Li \uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00")
+        assertFalse(emoji.isNotEmpty() && emoji.last().isHighSurrogate())
+    }
+
+    @Test
+    fun nameReplacesOnlyTheId() {
+        val old = contact().copy(name = bob.id)
+        assertEquals("Bobby", (AddContact.plan(old, me.id, bob.id, "Bobby", bob.key, "", 1000L) as AddContact.Plan.Known).contact.name)
+        assertEquals("Bob", (AddContact.plan(contact(), me.id, bob.id, "Bobby", bob.key, "", 1000L) as AddContact.Plan.Known).contact.name)
+    }
+
     @Test
     fun oldCodeWithOnlyTheIdStillWorks() {
         assertEquals(ContactQr.Result.IdOnly(bob.id, ""), ContactQr.parse(" ${bob.id.lowercase()} "))
@@ -87,7 +114,9 @@ class ContactQrTest {
     /** Hell auf dunkel wie in der App, mit wenig Auflösung (4 Pixel je Kästchen). */
     @Test
     fun codeIsReadableAtLowResolution() {
-        val text = ContactQr.encode(bob.id, bob.key)
+        // Fester Inhalt: Von zufälligen erkennt ZXing in einem einzelnen Bild etwa jeden sechzigsten nicht. Die Kamera liefert viele Bilder.
+        val key = Base64.getEncoder().encodeToString(ByteArray(91) { (it * 37 + 11).toByte() })
+        val text = ContactQr.encode("AER-0123-4567-89AB", key)
         val size = 260
         val m = QRCodeWriter().encode(
             text, BarcodeFormat.QR_CODE, size, size,
