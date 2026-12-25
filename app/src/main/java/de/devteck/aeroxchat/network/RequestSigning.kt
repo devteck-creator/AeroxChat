@@ -1,5 +1,6 @@
 package de.devteck.aeroxchat.network
 
+import de.devteck.aeroxchat.crypto.AeroxId
 import de.devteck.aeroxchat.crypto.CryptoManager
 import okhttp3.Interceptor
 import okhttp3.Response
@@ -103,7 +104,7 @@ class SigningInterceptor : Interceptor {
 
         val signed = try {
             val kp = keyPair() ?: return chain.proceed(original)
-            val id = CryptoManager.generateTrivorId(kp.public)
+            val id = AeroxId.fullFromPublicKeyBytes(kp.public.encoded)
 
             // Nur den Hash bilden, ohne den (bei Medien großen) Inhalt im Speicher zu sammeln.
             val hashing = okio.HashingSink.sha256(okio.blackholeSink())

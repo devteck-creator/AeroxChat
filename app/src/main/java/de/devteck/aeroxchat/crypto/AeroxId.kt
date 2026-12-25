@@ -9,8 +9,9 @@ import java.security.PublicKey
  * Hex in Großbuchstaben, in Dreiergruppen zu 4 Zeichen. Reine JVM-Klasse (testbar);
  * der Server verwendet exakt dieselbe Ableitung.
  *
- * Diese kurze Form (48 Bit) ist die Adresse beim Server und der interne Name eines Kontakts. Angezeigt und eingetippt wird
- * ab 2.5.0 die lange Form: dieselben Zeichen, fortgesetzt auf 112 Bit, dazu eine Gruppe Prüfziffern. Siehe docs/long-id.md.
+ * Diese kurze Form (48 Bit) ist der interne Name eines Kontakts. Angezeigt und eingetippt wird ab 2.5.0 die lange Form:
+ * dieselben Zeichen, fortgesetzt auf 112 Bit, dazu eine Gruppe Prüfziffern. Ab 2.6.0 ist sie auch die Adresse beim Server
+ * (network/WireId.kt). Siehe docs/long-id.md.
  */
 object AeroxId {
     fun fromPublicKeyBytes(der: ByteArray): String {

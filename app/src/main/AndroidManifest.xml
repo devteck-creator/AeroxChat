@@ -11,7 +11,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application
@@ -54,11 +54,16 @@
             </intent-filter>
         </activity>
 
+        <!-- Nicht dataSync: Den Typ beendet Android ab Version 15 nach 6 Stunden im Hintergrund, danach käme nichts mehr an. -->
         <service
             android:name=".service.TrivorBackgroundService"
             android:exported="false"
-            android:foregroundServiceType="dataSync"
-            tools:targetApi="34" />
+            android:foregroundServiceType="specialUse"
+            tools:targetApi="34">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Hält die Verbindung zum Nachrichtenserver offen, weil die App keinen Push-Dienst eines Drittanbieters nutzt." />
+        </service>
 
         <!-- Tor läuft getrennt von der App und ihren Schlüsseln -->
         <service

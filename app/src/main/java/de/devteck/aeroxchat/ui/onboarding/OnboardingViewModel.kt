@@ -77,6 +77,7 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
 
     /**
      * Registers a new user with name and optional profile picture, copying image to internal storage.
+     * Der Server erfährt davon nichts: Name und Bild bekommen nur Kontakte, siehe Handshake.sendProfile und ContactNote.
      */
     fun registerUser(context: Context, name: String, profileImageUri: String?, onResult: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
@@ -86,8 +87,6 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
                     CryptoManager.getOrCreateKeyPair(context)
                 }
 
-                val trivorId = CryptoManager.generateTrivorId(keyPair.`public`)
-                val pubKeyBase64 = CryptoManager.getPublicKeyBase64(keyPair.`public`)
                 val finalName = name.ifBlank { "Trivor User" }
 
                 // Save profile image to internal storage if provided
@@ -118,15 +117,6 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
                     putString("profile_image_uri", savedImagePath)
                 }
 
-                // Daten an den vServer senden
-                withContext(Dispatchers.IO) {
-                    try {
-                        sendRegistrationToServer(trivorId, pubKeyBase64, finalName)
-                    } catch (netErr: Exception) {
-                        android.util.Log.w("OnboardingViewModel", "Server reg notice: ${netErr.localizedMessage}")
-                    }
-                }
-
                 setupIdentity(keyPair, finalName, savedImagePath, isLoggedInState = true, isRegisteredState = true)
                 LocalStorageManager.setSessionStartTime(context, System.currentTimeMillis())
                 onResult(true)
@@ -139,18 +129,6 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 onResult(false)
             }
-        }
-    }
-
-    /**
-     * Sends registration payload to the vServer.
-     */
-    private suspend fun sendRegistrationToServer(trivorId: String, publicKey: String, name: String) {
-        val client = de.devteck.aeroxchat.network.SecureNetworkClient("https://trivor.devteck.de/api/v1")
-        val result = client.registerUser(trivorId, name, publicKey)
-        if (result.isFailure) {
-            val err = result.exceptionOrNull()?.message ?: "Unbekannter Serverfehler"
-            throw Exception("vServer nicht erreichbar oder Fehler: $err")
         }
     }
 
@@ -326,7 +304,7 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
                 val contacts = LocalStorageManager.getContacts(context).filter { !it.isPending }
                 if (contacts.isEmpty()) return@launch
 
-                val currentName = _uiState.value.displayName.ifBlank { "Trivor User" }
+                val currentName = _uiState.value.displayName.ifBlank { "Trivor User" }.replace(":", " ").replace("]", " ") // wie Handshake.sendProfile
                 val myTrivorId = _uiState.value.trivorId
                 if (myTrivorId.isBlank()) return@launch
 

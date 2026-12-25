@@ -76,7 +76,7 @@ class TrivorWebSocketClient(
     }
 
     private suspend fun connect() = suspendCancellableCoroutine { continuation ->
-        val wsUrl = "wss://trivor.devteck.de/ws/$trivorId" +
+        val wsUrl = "wss://trivor.devteck.de/ws/${WireId.own(trivorId)}" +
             listOf("passMin" to passMin(), "inviteMin" to inviteMin()).filter { it.second > 0L }.joinToString("&") { "${it.first}=${it.second}" }.let { if (it.isEmpty()) "" else "?$it" }
         val request = Request.Builder()
             .url(wsUrl)
@@ -95,7 +95,7 @@ class TrivorWebSocketClient(
             override fun onMessage(webSocket: WebSocket, text: String) {
                 try {
                     val obj = JSONObject(text)
-                    val senderId = obj.optString("senderId", obj.optString("sender", ""))
+                    val senderId = WireId.incoming(obj.optString("senderId", obj.optString("sender", "")))
                     val encryptedData = obj.optString("encryptedData", obj.optString("encryptedPayload", ""))
                     val msgType = obj.optString("msgType", "text")
                     val timestamp = obj.optLong("timestamp", System.currentTimeMillis())

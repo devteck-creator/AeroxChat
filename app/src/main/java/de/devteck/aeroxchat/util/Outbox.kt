@@ -273,7 +273,7 @@ object Outbox {
         }
         // Liegt die Nachricht auf dem Gerät, muss sie während der Übertragung nicht doppelt im Speicher bleiben.
         if (meta != null) prepared = null
-        var result = client.sendMessage(wire)
+        var result = client.sendMessage(wire, e2ee.address(app, wire))
         val rejected = (result.exceptionOrNull() as? SendFailedException)?.error == SendError.PASS_REJECTED
         if (rejected) {
             de.devteck.aeroxchat.crypto.Passes.rejected(app, wire.recipientId, wire.pass)
@@ -281,7 +281,7 @@ object Outbox {
             // Fragt nach einem neuen Ausweis. Nur Mitteilungen, die der Neuanfang braucht, gehen sofort angemeldet hinaus.
             val again = prepared
             if (again != null && !de.devteck.aeroxchat.crypto.SealedEnvelope.isSealed(again.encryptedPayloadBase64)) {
-                e2ee.wire(app, client, again)?.let { result = client.sendMessage(it) }
+                e2ee.wire(app, client, again)?.let { result = client.sendMessage(it, e2ee.address(app, it)) }
             }
         }
         if (result.isSuccess) {
@@ -421,7 +421,7 @@ object Outbox {
                 Unacked.reschedule(dir, m, sent = false)
                 continue
             }
-            val result = client.sendMessage(wire)
+            val result = client.sendMessage(wire, de.devteck.aeroxchat.crypto.E2ee.address(app, wire))
             val error = (result.exceptionOrNull() as? SendFailedException)?.error
             // Kein Fehlversuch: Der Termin bleibt, auch die übrigen kommen beim nächsten Mal.
             if (error == SendError.NO_TOR) {

@@ -2,6 +2,7 @@
 
 package de.devteck.aeroxchat.service
 
+import de.devteck.aeroxchat.crypto.CryptoManager
 import de.devteck.aeroxchat.crypto.DeliveryPass
 import de.devteck.aeroxchat.crypto.Passes
 import de.devteck.aeroxchat.crypto.Vault
@@ -91,9 +92,19 @@ class TrivorBackgroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val trivorId = intent?.getStringExtra(EXTRA_TRIVOR_ID) ?: return START_NOT_STICKY
+        // Hat Android die App im Hintergrund beendet, startet es den Dienst ohne Intent neu. Die ID ergibt sich dann aus dem Schlüssel.
+        val trivorId = intent?.getStringExtra(EXTRA_TRIVOR_ID)
+            ?: CryptoManager.getKeyPair()?.let { CryptoManager.generateTrivorId(it.public) }
+            ?: run { stopSelf(); return START_NOT_STICKY }
 
-        startForeground(1337, createForegroundNotification())
+        try {
+            startForeground(1337, createForegroundNotification())
+        } catch (e: IllegalStateException) {
+            // Android erlaubt den Neustart im Hintergrund gerade nicht. Beim nächsten Öffnen der App startet der Dienst wieder.
+            android.util.Log.w("TrivorBackgroundService", "Nicht gestartet: ${e.javaClass.simpleName}")
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         // Start real-time WebSocket connection under wss://trivor.devteck.de/ws/{trivorId}
         if (webSocketClient == null) {

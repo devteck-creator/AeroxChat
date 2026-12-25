@@ -10,6 +10,9 @@ Schlüssel zur ID besitzt. Der Server braucht dafür **keine Sitzungen und keine
 
 ## Warum das ohne Schlüsselverzeichnis geht
 
+**Ab 2.6.0** meldet sich die App mit der langen Aerox-ID an: 14 Byte des Hashes und 2 Byte Prüfziffern (siehe `long-id.md`). Der Server
+nimmt bis auf Weiteres auch die kurze Form älterer Versionen an, die hier beschrieben ist. Alles andere gilt für beide gleich.
+
 Die Aerox ID ist `AER-` + die ersten 6 Byte von `SHA-256(öffentlicher Schlüssel, DER/X.509)` als Hex in
 Dreiergruppen zu je 4 Zeichen, Großbuchstaben (`AER-8A2F-9C31-4B70`). Der Client schickt den öffentlichen Schlüssel
 mit. Der Server prüft: (1) Hash des Schlüssels passt zur ID, (2) Signatur passt zum Schlüssel.
@@ -54,11 +57,12 @@ ein Präfix (`handle_path`), ergänzt der Server es wieder (Konfigurationswert) 
 1. Version, ID, Pub, Ts, Nonce und Sig sind vorhanden, sonst `401`.
 2. `|jetzt − Ts| ≤ 5 Minuten`, sonst `401`. Das begrenzt Wiedereinspielen.
 3. Nonce wurde in den letzten 10 Minuten nicht gesehen (Speicher im RAM genügt), sonst `401`.
-4. `ID == AER-… aus SHA-256(Pub)` und Signatur über den rekonstruierten Text stimmt, sonst `401`.
-5. **Schlüssel festhalten:** Ist die ID bekannt, muss `Pub` dem gespeicherten Schlüssel entsprechen (verhindert, dass jemand
+4. `ID == AER-… aus SHA-256(Pub)`, kurz oder lang, und Signatur über den rekonstruierten Text stimmt, sonst `401`.
+5. **Schlüssel festhalten** (nur für die kurze ID nötig, zur langen lässt sich kein zweiter Schlüssel finden): Ist die ID bekannt, muss `Pub` dem gespeicherten Schlüssel entsprechen (verhindert, dass jemand
    nach einer Hash-Kollision unter einer fremden ID auftritt), sonst `403`. Neue ID: Schlüssel speichern.
 6. Berechtigung je Endpunkt:
-   - `POST /auth/register`: Body-`trivorId` == `X-Aerox-Id`.
+   - `POST /auth/register`: Body-`trivorId` == `X-Aerox-Id`. Nur bis App 2.5.0: Sie schickte dabei den Anzeigenamen mit, der Server verwarf ihn.
+     Ab 2.6.0 ruft die App das nicht mehr auf, den Namen bekommen nur Kontakte.
    - `POST /messages`: Body-`senderId` == `X-Aerox-Id`.
    - `GET /messages/poll?recipientId=…`: `recipientId` == `X-Aerox-Id`.
    - `WS /ws/{id}`: `{id}` == `X-Aerox-Id`.
@@ -128,8 +132,9 @@ dort die Prüfung direkt im Endpunkt vor `accept()` aufrufen.
 
 ## Grenzen
 
-- Die ID hat nur 48 Bit. Mit viel Rechenleistung lässt sich ein zweiter Schlüssel mit derselben ID finden. Punkt 5 schützt bekannte IDs,
+- Die kurze ID hat nur 48 Bit. Mit viel Rechenleistung lässt sich ein zweiter Schlüssel mit derselben ID finden. Punkt 5 schützt bekannte IDs,
   aber nur bis zum nächsten Neustart des Servers, denn die Zuordnung liegt nur im RAM. Danach könnte jemand mit einem solchen Schlüssel die ID
-  zuerst belegen und den Besitzer aussperren. Nachrichten lesen kann er damit nicht. Dauerhaft hilft nur eine längere ID.
+  zuerst belegen und den Besitzer aussperren. Nachrichten lesen kann er damit nicht. Ab 2.6.0 meldet sich die App mit der langen ID an und
+  lässt sich so nicht mehr aussperren. Was für die kurze Form noch offen ist, steht in `long-id.md`.
 - Dieses Verfahren regelt nur die Anmeldung. Die Inhalte sind davon unabhängig Ende-zu-Ende-verschlüsselt (Double Ratchet mit PQXDH über libsignal).
 - Bei angemeldeten Anfragen sieht der Server IP-Adresse, ID und Zeitpunkt. Was beim Senden verborgen bleibt, steht in `sealed-sender.md`.

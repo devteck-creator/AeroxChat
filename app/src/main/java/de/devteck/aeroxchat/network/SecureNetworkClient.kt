@@ -78,42 +78,10 @@ class SecureNetworkClient(
     }
 
     /**
-     * Registers the user on the vServer: POST /auth/register
-     */
-    suspend fun registerUser(trivorId: String, name: String, publicKeyBase64: String): Result<Boolean> = withContext(Dispatchers.IO) {
-        try {
-            val jsonPayload = JSONObject().apply {
-                put("trivorId", trivorId)
-                put("name", name)
-                put("publicKey", publicKeyBase64)
-            }.toString()
-
-            val request = Request.Builder()
-                .url("$baseUrl/auth/register")
-                .post(jsonPayload.toRequestBody(jsonMediaType))
-                .header("Content-Type", "application/json")
-                .header("User-Agent", "AeroxChat-Android/1.2")
-                .build()
-
-            okHttpClient.newCall(request).execute().use { response ->
-                if (response.isSuccessful) {
-                    Result.success(true)
-                } else {
-                    val errorBody = response.body.string()
-                    Log.e("SecureNetworkClient", "Register failed HTTP ${response.code}: $errorBody")
-                    Result.failure(Exception("HTTP ${response.code}: $errorBody"))
-                }
-            }
-        } catch (e: Exception) {
-            Log.e("SecureNetworkClient", "Register exception: ${e.localizedMessage}", e)
-            Result.failure(e)
-        }
-    }
-
-    /**
      * Relays an E2E encrypted message envelope to the vServer with automatic 3-attempt retry.
+     * [address]: Adresse des Empfängers beim Server, siehe [WireId]. Mit Ausweis ergibt sie sich aus diesem.
      */
-    suspend fun sendMessage(envelope: EncryptedMessageEnvelope): Result<Boolean> = withContext(Dispatchers.IO) {
+    suspend fun sendMessage(envelope: EncryptedMessageEnvelope, address: String = envelope.recipientId): Result<Boolean> = withContext(Dispatchers.IO) {
         val sealed = de.devteck.aeroxchat.crypto.SealedEnvelope.isSealed(envelope.encryptedPayloadBase64)
         var lastException: Exception? = null
         for (attempt in 1..3) {
@@ -123,11 +91,11 @@ class SecureNetworkClient(
             try {
                 if (viaTor && Tor.justFailed()) throw TorUnavailableException("eben nicht erreichbar")
                 val fields = if (sealed) JSONObject().apply {
-                    put("recipientId", envelope.recipientId)
+                    put("recipientId", WireId.fromPass(envelope.pass, address))
                     put("messageId", envelope.messageId)
                 }.toString() else JSONObject().apply {
-                    put("recipientId", envelope.recipientId)
-                    put("senderId", envelope.senderId)
+                    put("recipientId", address)
+                    put("senderId", WireId.own(envelope.senderId))
                     put("msgType", envelope.msgType)
                     put("messageId", envelope.messageId)
                     put("durationMs", envelope.durationMs)
@@ -178,7 +146,7 @@ class SecureNetworkClient(
     suspend fun pollMessages(recipientId: String, passMin: Long = 0L, inviteMin: Long = 0L): Result<List<EncryptedMessageEnvelope>> = withContext(Dispatchers.IO) {
         try {
             val request = Request.Builder()
-                .url("$baseUrl/messages/poll?recipientId=$recipientId" + (if (passMin > 0L) "&passMin=$passMin" else "") + (if (inviteMin > 0L) "&inviteMin=$inviteMin" else ""))
+                .url("$baseUrl/messages/poll?recipientId=${WireId.own(recipientId)}" + (if (passMin > 0L) "&passMin=$passMin" else "") + (if (inviteMin > 0L) "&inviteMin=$inviteMin" else ""))
                 .get()
                 .header("Accept", "application/json")
                 .header("User-Agent", "AeroxChat-Android/1.2")
@@ -202,7 +170,7 @@ class SecureNetworkClient(
                         messages.add(
                             EncryptedMessageEnvelope(
                                 messageId = msgObj.optString("messageId", ""),
-                                senderId = msgObj.optString("senderId", msgObj.optString("sender", "")),
+                                senderId = WireId.incoming(msgObj.optString("senderId", msgObj.optString("sender", ""))),
                                 recipientId = msgObj.optString("recipientId", msgObj.optString("recipient", recipientId)),
                                 encryptedPayloadBase64 = msgObj.optString("encryptedData", msgObj.optString("encryptedPayload", "")),
                                 ivBase64 = msgObj.optString("iv", "MOCK_IV"),
@@ -220,7 +188,7 @@ class SecureNetworkClient(
                         messages.add(
                             EncryptedMessageEnvelope(
                                 messageId = item.optString("messageId", ""),
-                                senderId = item.optString("senderId", ""),
+                                senderId = WireId.incoming(item.optString("senderId", "")),
                                 recipientId = item.optString("recipientId", ""),
                                 encryptedPayloadBase64 = item.optString("encryptedData", item.optString("encryptedPayload", "")),
                                 ivBase64 = item.optString("iv", "MOCK_IV"),

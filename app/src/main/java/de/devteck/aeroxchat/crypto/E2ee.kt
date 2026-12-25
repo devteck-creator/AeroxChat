@@ -140,7 +140,7 @@ object E2ee {
         if (openOk && introRunning(contact)) return false
         // Lange kein Kontakt: nichts offen senden. Braucht er den Schlüssel wieder, fragt seine App von selbst danach.
         if (!openOk && Passes.route(findContact(context, env.recipientId)) != Passes.Route.OPEN) return true
-        return client.sendMessage(env).isSuccess
+        return client.sendMessage(env, address(context, env)).isSuccess
     }
 
     /** Schickt die eigenen Schlüssel ungefragt, höchstens einmal pro Minute und Kontakt. */
@@ -190,13 +190,18 @@ object E2ee {
             lastKeyRequest[key] = now to count + 1
         }
         try {
-            client.sendMessage(plainEnvelope(myId, to, "$KEYREQ]"))
+            val env = plainEnvelope(myId, to, "$KEYREQ]")
+            client.sendMessage(env, address(context, env))
         } catch (_: Exception) {
         }
     }
 
     /** Der Kontakt wurde über seine Einladung angeschrieben und hat seinen Ausweis noch nicht geschickt. */
     private fun introRunning(contact: Contact?): Boolean = contact?.intro != null && (contact.isPending || contact.intro.accepted)
+
+    /** Adresse des Empfängers beim Server. */
+    fun address(context: Context, env: EncryptedMessageEnvelope): String =
+        if (env.senderId.isBlank()) env.recipientId else de.devteck.aeroxchat.network.WireId.of(findContact(context, env.recipientId), env.recipientId)
 
     private fun findContact(context: Context, id: String): Contact? =
         LocalStorageManager.getContacts(context).firstOrNull { it.trivorId.trim().equals(id.trim(), ignoreCase = true) }
