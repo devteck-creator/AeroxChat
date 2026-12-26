@@ -19,6 +19,9 @@ object AddContact {
         object KeyConflict : Plan()
 
         object OwnId : Plan()
+
+        /** Nur die kurze ID ist bekannt: Sie lässt sich nachahmen, und der Server stellt dorthin nichts mehr zu. */
+        object ShortId : Plan()
     }
 
     /**
@@ -29,6 +32,7 @@ object AddContact {
     fun plan(existing: Contact?, myId: String, id: String, name: String, keyB64: String, verifiedNumber: String, now: Long, fullId: String = ""): Plan {
         if (id.equals(myId.trim(), ignoreCase = true)) return Plan.OwnId
         if (existing == null) {
+            if (keyB64.isBlank() && fullId.isBlank()) return Plan.ShortId
             return Plan.Request(
                 Contact(
                     id = now.toString(),
@@ -57,6 +61,7 @@ object AddContact {
         val waitingForPeer = existing.isPending && existing.lastMessage.startsWith("Warte")
         val gone = existing.removedByPeer || !existing.isVerified
         if (!waitingForPeer && !gone) return Plan.Known(merged, incoming = existing.isPending)
+        if (de.devteck.aeroxchat.network.WireId.isUnknown(merged)) return Plan.ShortId
         return Plan.Request(
             merged.copy(
                 isVerified = true,

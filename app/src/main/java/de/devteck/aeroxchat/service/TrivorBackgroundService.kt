@@ -284,6 +284,7 @@ class TrivorBackgroundService : Service() {
         val contact = LocalStorageManager.getContacts(applicationContext)
             .find { it.trivorId.trim().equals(env.senderId.trim(), ignoreCase = true) }
         if (env.anonymous && contact == null) return
+        if (!env.anonymous && !de.devteck.aeroxchat.network.WireId.isFrom(contact, env.longId)) return
         // Unbekannte Absender melden sich nur mit einer Anfrage, alles andere wird später verworfen.
         if (contact == null && kind != de.devteck.aeroxchat.crypto.E2ee.Kind.REQUEST) return
         NotificationHelper.showSecureNotification(applicationContext, contact?.name ?: "Neue Kontaktanfrage")
@@ -371,6 +372,7 @@ class TrivorBackgroundService : Service() {
     }
 
     private fun openAndApply(rawEnv: EncryptedMessageEnvelope) {
+        if (!rawEnv.anonymous && !checkSender(rawEnv)) return
         // Schon gespeichert und erneut gesendet: nur die Bestätigung wiederholen.
         when (de.devteck.aeroxchat.util.Received.check(applicationContext.filesDir, rawEnv.senderId, rawEnv.messageId)) {
             de.devteck.aeroxchat.util.Received.State.ACK_AGAIN -> {
@@ -416,6 +418,19 @@ class TrivorBackgroundService : Service() {
                 if (opened.notice != null && knownContact != null) de.devteck.aeroxchat.crypto.E2ee.notice(applicationContext, knownContact.trivorId, opened.notice)
             }
         }
+    }
+
+    /** Offene Nachricht: Der Server nennt den geprüften Absender lang. false: ein anderer mit derselben kurzen ID. */
+    private fun checkSender(env: EncryptedMessageEnvelope): Boolean {
+        if (env.longId.isBlank()) return true
+        val contact = LocalStorageManager.getContacts(applicationContext).find { it.trivorId.trim().equals(env.senderId.trim(), ignoreCase = true) } ?: return true
+        if (!de.devteck.aeroxchat.network.WireId.isFrom(contact, env.longId)) return false
+        if (de.devteck.aeroxchat.network.WireId.isUnknown(contact)) {
+            // Bisher war nur seine kurze ID bekannt. Ab jetzt kann ihm die App antworten und nimmt nur noch diesen Schlüssel an.
+            LocalStorageManager.updateContact(applicationContext, contact.trivorId) { it.copy(fullId = env.longId) }
+            de.devteck.aeroxchat.crypto.E2ee.requestAnswered(contact.trivorId)
+        }
+        return true
     }
 
     /** Verarbeitet eine entschlüsselte Nachricht. */
@@ -558,7 +573,8 @@ class TrivorBackgroundService : Service() {
                     lastMessage = "Möchte Sie als Kontakt hinzufügen",
                     lastMessageTime = "Gerade eben",
                     isPending = true,
-                    avatarPath = savedAvatarPath
+                    avatarPath = savedAvatarPath,
+                    fullId = env.longId
                 )
                 currentContactsList.add(0, newContact)
             } else {

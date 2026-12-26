@@ -1,4 +1,4 @@
-# Längere Aerox-ID (Stufe 1 in 2.5.0, Stufe 2 in 2.6.0, Stufe 3 offen)
+# Längere Aerox-ID (Stufe 1 in 2.5.0, Stufe 2 in 2.6.0, Stufe 3 in 2.7.0)
 
 ## Problem
 
@@ -30,7 +30,7 @@ Zwei Kontakte mit gleicher kurzer ID lehnt die App weiterhin ab.
 - Eingetippt oder eingefügt: Prüfziffern prüfen und die lange ID beim Kontakt merken, bis sein Schlüssel da ist. Einen Schlüssel, der nicht zur
   langen ID passt, nimmt die App nicht an und warnt im Chat. Die Prüfung gilt an jeder Stelle, die einen ersten Schlüssel speichert
 - Unvollständige lange ID: ablehnen, nie auf die kurze ausweichen
-- Kurze ID eingetippt: nur noch nach einer Warnung, mit Stufe 3 gar nicht mehr
+- Kurze ID eingetippt: nur noch nach einer Warnung, ab 2.7.0 gar nicht mehr
 - Ältere Versionen erkennen im eingefügten Text den kurzen Anfang und funktionieren weiter, ohne den neuen Schutz
 
 Behebt Folge 1 für alle, die die lange ID benutzen.
@@ -51,14 +51,28 @@ Behebt Folge 1 für alle, die die lange ID benutzen.
   kurz, übersetzt wird nur in `network/WireId.kt`
 - Der Server muss zuerst umgestellt sein: Einen Server, der nur die kurze Form kennt, erreicht 2.6.0 nicht
 
-Von Folge 2 bleibt: Wer die kurze ID zuerst belegt, verhindert offene Nachrichten des Besitzers und bekommt offene Nachrichten, die noch an
+Von Folge 2 blieb bis Stufe 3: Wer die kurze ID zuerst belegt, verhindert offene Nachrichten des Besitzers und bekommt offene Nachrichten, die noch an
 die kurze ID gehen. Das betrifft vor allem Anfragen an eine kurz eingetippte ID. Lesen kann er verschlüsselte Inhalte nicht. Er sieht
 aber, wer angefragt hat, und könnte die Anfrage annehmen. Davor schützt schon seit Stufe 1 nur die lange ID, der QR-Code oder die Einladung.
 
-## Stufe 3: Kurze Adressen abschalten (nur Server)
+## Stufe 3: Kurze Adressen abschalten (Server und App 2.7.0)
 
-Erst wenn alle Handys mindestens 2.6.0 haben. Danach ist Folge 2 behoben, und der Server braucht die Liste „ID zu Schlüssel“ nicht mehr: Die lange ID
-beweist sich selbst. Er merkt sich also weniger als heute. Offene Anfragen an kurze IDs müssen dann neu gestellt werden.
+Unsicher ist nicht das Anmelden mit der kurzen ID, sondern das Adressieren. Bei der Anmeldung steht der ganze Schlüssel in der Anfrage, und nur
+aus ihm ergibt sich das Postfach. Deshalb muss keine ältere App ausgesperrt werden.
+
+- **Server:** Offene Nachrichten nimmt er nur noch an lange IDs an (sonst 410 `short_address`). Die Liste „ID zu Schlüssel“ ist weg, denn die
+  lange ID beweist sich selbst. Den Absender nennt er lang. Nur Apps, die sich noch kurz anmelden (bis 2.5.0), bekommen ihn kurz
+- **App 2.7.0:** Eine kurze ID allein nimmt sie nicht mehr an, eingetippt oder aus einem sehr alten QR-Code. Nennt der Server einen anderen
+  Schlüssel mit derselben kurzen ID als Absender, verwirft sie die offene Nachricht. Bei einer Anfrage merkt sie sich die lange ID des
+  Absenders und nimmt danach nur noch einen Schlüssel an, der dazu passt. Ist von einem Kontakt nur die kurze bekannt, wartet die Antwort,
+  bis er sich meldet
+- **Ältere Apps:** 2.6.0 läuft weiter, nur eine Anfrage an eine kurz eingetippte ID kommt nicht mehr an, ebenso Ablehnen und Zurückziehen einer
+  offenen Anfrage. Bis 2.5.0 empfangen sie weiter und senden verborgen weiter (ab 2.1.0). Was sie offen senden, kommt
+  erst nach dem Update an: neue Anfragen und die Annahme einer Anfrage, die über die lange ID kam. QR-Code und Einladung gehen weiter
+
+Folge 2 ist damit behoben. Wer einen zweiten Schlüssel mit derselben kurzen ID hat, bekommt ein eigenes Postfach, in dem nichts Fremdes landet.
+Empfänger mit Versionen bis 2.6.0 sehen bei offenen Nachrichten nur die kurze ID des Absenders. Ihm glauben sie wie bisher nichts, was nicht
+unterschrieben ist, außer Anfragen und Antworten auf eigene offene Anfragen.
 
 ## Verworfen
 

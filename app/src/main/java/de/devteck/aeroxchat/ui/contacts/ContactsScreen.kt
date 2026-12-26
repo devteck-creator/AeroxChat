@@ -353,6 +353,8 @@ fun ContactsScreen(
         when (val plan = de.devteck.aeroxchat.util.AddContact.plan(existing, uiState.trivorId, id, name, keyB64, number, System.currentTimeMillis(), fullId)) {
             de.devteck.aeroxchat.util.AddContact.Plan.OwnId ->
                 addNotice = "Das bist du selbst" to "Das ist deine eigene Aerox-ID."
+            de.devteck.aeroxchat.util.AddContact.Plan.ShortId ->
+                addNotice = "Die kurze Aerox-ID reicht nicht" to "Mit viel Rechenleistung lässt sie sich nachahmen, deshalb nimmt die App sie nicht mehr an. Scanne den QR-Code deines Kontakts, füge seine Einladung ein oder gib die lange ID mit acht Vierergruppen aus seinem Profil ein. Es wurde nichts gesendet."
             de.devteck.aeroxchat.util.AddContact.Plan.KeyConflict ->
                 addNotice = "Schlüssel stimmt NICHT überein" to "Für diesen Kontakt ist ein anderer Schlüssel gespeichert als im QR-Code, in der Einladung oder passend zur eingegebenen langen Aerox-ID. Möglich ist, dass sich jemand zwischen euch geschaltet hat. Es wurde nichts geändert. Schickt euch nichts Vertrauliches, bis ihr das persönlich geklärt habt."
             is de.devteck.aeroxchat.util.AddContact.Plan.Known -> {
@@ -376,8 +378,7 @@ fun ContactsScreen(
                         de.devteck.aeroxchat.util.Intros.Sent.CODE_INVALID -> openRequest = plan.contact to "Dieser QR-Code oder diese Einladung gilt nicht mehr. Lass dir am besten den aktuellen QR-Code zeigen oder eine neue Einladung schicken."
                     }
                 } else openRequest = plan.contact to
-                    if (keyB64.isBlank() && fullId.isBlank()) "Das ist nur eine kurze Aerox-ID. Mit viel Rechenleistung lässt sie sich nachahmen. Sicherer ist die lange ID mit acht Vierergruppen aus dem Profil deines Kontakts (ab Version 2.5.0) oder am besten sein QR-Code.\n\nOhne QR-Code oder Einladung ist die Anfrage außerdem nicht verborgen."
-                    else if (keyB64.isBlank()) "Bei einer eingetippten Aerox-ID oder einem sehr alten Code fehlt die Einladung. Scannst du den QR-Code deines Kontakts oder fügst du seine geteilte Einladung ein, bleibt die Anfrage verborgen."
+                    if (keyB64.isBlank()) "Bei einer eingetippten Aerox-ID oder einem sehr alten Code fehlt die Einladung. Scannst du den QR-Code deines Kontakts oder fügst du seine geteilte Einladung ein, bleibt die Anfrage verborgen."
                     else "Dieser QR-Code oder diese Einladung ist abgelaufen oder stammt von einer älteren App-Version. Mit einem aktuellen QR-Code oder einer neuen Einladung bleibt die Anfrage verborgen."
             }
         }

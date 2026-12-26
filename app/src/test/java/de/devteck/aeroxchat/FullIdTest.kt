@@ -133,6 +133,20 @@ class FullIdTest {
     }
 
     @Test
+    fun shortIdAloneIsNoLongerEnough() {
+        fun plan(existing: Contact?, keyB64: String = "") = AddContact.plan(existing, "AER-0000-0000-0000", short, "", keyB64, "", 1L)
+        assertEquals(AddContact.Plan.ShortId, plan(null))
+        val waiting = contact().copy(lastMessage = "Warte auf Bestätigung")
+        assertEquals(AddContact.Plan.ShortId, plan(waiting))
+        assertEquals(AddContact.Plan.ShortId, plan(contact().copy(removedByPeer = true)))
+        // Mit Schlüssel oder lange bekannter ID geht es weiter, und eine wartende Anfrage lässt sich annehmen.
+        assertTrue(plan(null, keyB64 = key) is AddContact.Plan.Request)
+        assertTrue(plan(waiting.copy(publicKeyBase64 = key)) is AddContact.Plan.Request)
+        assertTrue(plan(waiting.copy(fullId = full)) is AddContact.Plan.Request)
+        assertTrue(plan(contact()) is AddContact.Plan.Known)
+    }
+
+    @Test
     fun showsTheLongIdAsSoonAsItIsKnown() {
         assertEquals(short, AeroxId.shown(contact()))
         assertEquals(full, AeroxId.shown(contact(fullId = full)))

@@ -11,7 +11,7 @@ Schlüssel zur ID besitzt. Der Server braucht dafür **keine Sitzungen und keine
 ## Warum das ohne Schlüsselverzeichnis geht
 
 **Ab 2.6.0** meldet sich die App mit der langen Aerox-ID an: 14 Byte des Hashes und 2 Byte Prüfziffern (siehe `long-id.md`). Der Server
-nimmt bis auf Weiteres auch die kurze Form älterer Versionen an, die hier beschrieben ist. Alles andere gilt für beide gleich.
+nimmt zum Anmelden auch die kurze Form älterer Versionen an, die hier beschrieben ist. Alles andere gilt für beide gleich.
 
 Die Aerox ID ist `AER-` + die ersten 6 Byte von `SHA-256(öffentlicher Schlüssel, DER/X.509)` als Hex in
 Dreiergruppen zu je 4 Zeichen, Großbuchstaben (`AER-8A2F-9C31-4B70`). Der Client schickt den öffentlichen Schlüssel
@@ -58,12 +58,12 @@ ein Präfix (`handle_path`), ergänzt der Server es wieder (Konfigurationswert) 
 2. `|jetzt − Ts| ≤ 5 Minuten`, sonst `401`. Das begrenzt Wiedereinspielen.
 3. Nonce wurde in den letzten 10 Minuten nicht gesehen (Speicher im RAM genügt), sonst `401`.
 4. `ID == AER-… aus SHA-256(Pub)`, kurz oder lang, und Signatur über den rekonstruierten Text stimmt, sonst `401`.
-5. **Schlüssel festhalten** (nur für die kurze ID nötig, zur langen lässt sich kein zweiter Schlüssel finden): Ist die ID bekannt, muss `Pub` dem gespeicherten Schlüssel entsprechen (verhindert, dass jemand
-   nach einer Hash-Kollision unter einer fremden ID auftritt), sonst `403`. Neue ID: Schlüssel speichern.
+5. **Postfach aus dem Schlüssel:** Es heißt immer nach der langen ID von `Pub`, auch bei einer Anmeldung mit der kurzen. Der Server merkt sich
+   deshalb nicht, welcher Schlüssel zu welcher ID gehört (bis Stufe 3 der langen ID tat er das im RAM).
 6. Berechtigung je Endpunkt:
    - `POST /auth/register`: Body-`trivorId` == `X-Aerox-Id`. Nur bis App 2.5.0: Sie schickte dabei den Anzeigenamen mit, der Server verwarf ihn.
      Ab 2.6.0 ruft die App das nicht mehr auf, den Namen bekommen nur Kontakte.
-   - `POST /messages`: Body-`senderId` == `X-Aerox-Id`.
+   - `POST /messages`: Body-`senderId` == `X-Aerox-Id`. `recipientId` muss eine lange ID mit richtigen Prüfziffern sein, sonst `410`.
    - `GET /messages/poll?recipientId=…`: `recipientId` == `X-Aerox-Id`.
    - `WS /ws/{id}`: `{id}` == `X-Aerox-Id`.
    - Alle weiteren Endpunkte mit einer ID im Pfad oder Body: dieselbe Regel.
@@ -88,7 +88,6 @@ from starlette.responses import JSONResponse
 SKEW_MS = 5 * 60 * 1000
 NONCE_TTL = 10 * 60
 seen_nonces: dict[str, float] = {}      # nonce -> Ablaufzeit
-pinned_keys: dict[str, bytes] = {}      # id -> pub (DER)
 PUBLIC_PREFIX = ""                      # falls der Proxy ein Präfix entfernt, hier ergänzen
 
 def aerox_id(pub_der: bytes) -> str:
@@ -119,8 +118,6 @@ class AeroxAuth(BaseHTTPMiddleware):
             key.verify(sig, canonical.encode(), ec.ECDSA(hashes.SHA256()))
         except Exception:
             return JSONResponse({"detail": "unauthorized"}, status_code=401)
-        if pinned_keys.setdefault(id_, pub) != pub:
-            return JSONResponse({"detail": "forbidden"}, status_code=403)
         seen_nonces[nonce] = time.time() + NONCE_TTL
         request.state.aerox_id = id_
         return await call_next(request)
@@ -132,9 +129,7 @@ dort die Prüfung direkt im Endpunkt vor `accept()` aufrufen.
 
 ## Grenzen
 
-- Die kurze ID hat nur 48 Bit. Mit viel Rechenleistung lässt sich ein zweiter Schlüssel mit derselben ID finden. Punkt 5 schützt bekannte IDs,
-  aber nur bis zum nächsten Neustart des Servers, denn die Zuordnung liegt nur im RAM. Danach könnte jemand mit einem solchen Schlüssel die ID
-  zuerst belegen und den Besitzer aussperren. Nachrichten lesen kann er damit nicht. Ab 2.6.0 meldet sich die App mit der langen ID an und
-  lässt sich so nicht mehr aussperren. Was für die kurze Form noch offen ist, steht in `long-id.md`.
+- Die kurze ID hat nur 48 Bit. Mit viel Rechenleistung lässt sich ein zweiter Schlüssel mit derselben ID finden. Als Adresse nimmt der Server
+  sie deshalb nicht mehr an, siehe `long-id.md`.
 - Dieses Verfahren regelt nur die Anmeldung. Die Inhalte sind davon unabhängig Ende-zu-Ende-verschlüsselt (Double Ratchet mit PQXDH über libsignal).
 - Bei angemeldeten Anfragen sieht der Server IP-Adresse, ID und Zeitpunkt. Was beim Senden verborgen bleibt, steht in `sealed-sender.md`.

@@ -142,7 +142,7 @@ class ContactQrTest {
 
     @Test
     fun typedContactIsNotChecked() {
-        val c = (plan(null, key = "") as AddContact.Plan.Request).contact
+        val c = (AddContact.plan(null, me.id, bob.id, "", "", "", 1000L, de.devteck.aeroxchat.crypto.AeroxId.full(bob.key)) as AddContact.Plan.Request).contact
         assertEquals("", c.publicKeyBase64)
         assertFalse(SafetyNumber.isChecked(me.id, me.key, c))
         assertFalse(SafetyNumber.isChecked(me.id, "", c))

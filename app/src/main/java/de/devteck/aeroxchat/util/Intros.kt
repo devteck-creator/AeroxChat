@@ -241,13 +241,15 @@ object Intros {
     /** Anfrage über den offenen Weg: Der Server sieht, wer wen anfragt. Nur nach Rückfrage. */
     suspend fun requestOpenly(context: Context, client: SecureNetworkClient, myId: String, contact: Contact) = withContext(Dispatchers.IO) {
         LocalStorageManager.addContact(context, contact.copy(intro = null))
-        Outbox.send(context, client, open(myId, contact.trivorId, Handshake.REQUEST))
+        Outbox.send(context, client, open(myId, contact, Handshake.REQUEST))
     }
 
-    private fun open(myId: String, to: String, text: String) = EncryptedMessageEnvelope(
+    private fun open(myId: String, to: Contact, text: String) = EncryptedMessageEnvelope(
         messageId = java.util.UUID.randomUUID().toString(),
         senderId = myId,
-        recipientId = to,
+        recipientId = to.trivorId,
+        // Beim Ablehnen und Zurückziehen ist der Kontakt schon gelöscht.
+        longId = de.devteck.aeroxchat.network.WireId.fullOrBlank(de.devteck.aeroxchat.network.WireId.of(to, "")),
         encryptedPayloadBase64 = Base64.getEncoder().encodeToString(text.toByteArray(Charsets.UTF_8)),
         ivBase64 = "MOCK_IV",
         signatureBase64 = "MOCK_SIGNATURE"
@@ -286,7 +288,7 @@ object Intros {
             Invites.setAnswer(context, contact.trivorId, intro.peerRef, Invites.DONE)
             transmit(context, client, myId, contact.trivorId)
         } else {
-            Outbox.send(context, client, open(myId, contact.trivorId, Handshake.CONFIRM))
+            Outbox.send(context, client, open(myId, contact, Handshake.CONFIRM))
         }
         true
     }
@@ -308,7 +310,7 @@ object Intros {
         } else {
             endRequest(context, contact.trivorId)
             // Einem Kontakt mit verborgenem Absender nicht offen antworten: Die Anfrage kann vom Server erfunden sein.
-            if (Passes.route(contact) == Passes.Route.OPEN) Outbox.send(context, client, open(myId, contact.trivorId, "[TRIVOR_REJECTED]"))
+            if (Passes.route(contact) == Passes.Route.OPEN) Outbox.send(context, client, open(myId, contact, "[TRIVOR_REJECTED]"))
         }
     }
 
@@ -319,7 +321,7 @@ object Intros {
         endRequest(context, contact.trivorId)
         takeBackPass(context, intro)
         if (intro != null && intro.myRef > 0L) sendEnd(context, client, myId, contact, intro.invite, ContactNote.Type.CANCEL, intro.myRef)
-        else Outbox.send(context, client, open(myId, contact.trivorId, "[TRIVOR_CANCEL_REQUEST]"))
+        else Outbox.send(context, client, open(myId, contact, "[TRIVOR_CANCEL_REQUEST]"))
     }
 
     /** Mit der Anfrage ging der eigene Ausweis mit. Wird kein Kontakt daraus, soll er nicht gültig bleiben. */

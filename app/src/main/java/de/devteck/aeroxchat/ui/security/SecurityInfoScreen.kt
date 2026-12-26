@@ -215,7 +215,7 @@ fun SecurityInfoScreen(
                 icon = Icons.Default.VpnKey,
                 title = "Kontakte prüfen",
                 subtitle = "Voller Schlüssel im QR-Code",
-                description = "Dein QR-Code enthält deinen vollständigen Schlüssel und deinen Namen. Wer ihn direkt von deinem Handy scannt, hat dich geprüft, und seine App akzeptiert nur noch diesen Schlüssel. Eine geteilte Einladung enthält dasselbe als Text, könnte unterwegs aber ausgetauscht werden: Der Kontakt gilt deshalb erst nach einem Vergleich als geprüft. Tippst du die lange Aerox-ID ein (acht Vierergruppen, ab Version 2.5.0), nimmt die App nur einen Schlüssel an, der genau dazu passt. Das schützt nur, wenn du die ID auf einem sicheren Weg bekommen hast, deshalb gilt auch dieser Kontakt zuerst als nicht geprüft. Kurze IDs mit drei Vierergruppen lassen sich mit sehr viel Rechenleistung nachahmen."
+                description = "Dein QR-Code enthält deinen vollständigen Schlüssel und deinen Namen. Wer ihn direkt von deinem Handy scannt, hat dich geprüft, und seine App akzeptiert nur noch diesen Schlüssel. Eine geteilte Einladung enthält dasselbe als Text, könnte unterwegs aber ausgetauscht werden: Der Kontakt gilt deshalb erst nach einem Vergleich als geprüft. Tippst du die lange Aerox-ID ein (acht Vierergruppen, ab Version 2.5.0), nimmt die App nur einen Schlüssel an, der genau dazu passt. Das schützt nur, wenn du die ID auf einem sicheren Weg bekommen hast, deshalb gilt auch dieser Kontakt zuerst als nicht geprüft. Kurze IDs mit drei Vierergruppen lassen sich mit sehr viel Rechenleistung nachahmen, deshalb nimmt die App sie nicht mehr an."
             )
 
             SecurityFeatureCard(

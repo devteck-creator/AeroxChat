@@ -65,7 +65,7 @@ class OutboxTest {
             durationMs = 4200L
         )
         val tracked = Outbox.Entry(env, "AER-4444-5555-6666", "m-1", 100L, 2, 900L)
-        val control = Outbox.Entry(env.copy(messageId = "c-1"), null, null, 200L, 1, 300L)
+        val control = Outbox.Entry(env.copy(messageId = "c-1", longId = "AER-lang"), null, null, 200L, 1, 300L)
 
         val back = Outbox.fromJson(Outbox.toJson(listOf(tracked, control)))
 
@@ -77,6 +77,8 @@ class OutboxTest {
         assertEquals("m-1", back[0].messageId)
         assertEquals(2, back[0].attempts)
         assertEquals(900L, back[0].nextAttemptAt)
+        assertEquals("", back[0].envelope.longId)
+        assertEquals("AER-lang", back[1].envelope.longId) // der Kontakt kann inzwischen gelöscht sein
         assertNull(back[1].contactId)
         assertNull(back[1].messageId)
     }

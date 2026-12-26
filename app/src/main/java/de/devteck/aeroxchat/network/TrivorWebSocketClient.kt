@@ -111,7 +111,8 @@ class TrivorWebSocketClient(
                             signatureBase64 = obj.optString("signature", "MOCK_SIGNATURE"),
                             timestamp = timestamp,
                             msgType = msgType,
-                            durationMs = durationMs
+                            durationMs = durationMs,
+                            longId = WireId.fullOrBlank(obj.optString("senderId", ""))
                         )
                         synchronized(pushed) { pushed[envelope.messageId] = Unit }
                         onMessageReceived(envelope)

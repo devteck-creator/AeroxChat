@@ -22,4 +22,19 @@ internal object WireId {
 
     /** Absender einer angekommenen Nachricht. */
     fun incoming(id: String): String = if (AeroxId.isFull(id)) AeroxId.short(id) else id
+
+    /** Lange ID oder leer: Eine kurze ist ab Stufe 3 keine Adresse mehr. */
+    fun fullOrBlank(id: String): String = id.takeIf(AeroxId::isFull).orEmpty()
+
+    /**
+     * Gehört [longId], der vom Server geprüfte Absender, zu diesem Kontakt? Ein anderer Schlüssel mit derselben kurzen ID nicht.
+     * Leer (vom Server nicht genannt) oder lange ID des Kontakts noch unbekannt: nichts zu prüfen.
+     */
+    fun isFrom(contact: Contact?, longId: String): Boolean {
+        val known = fullOrBlank(of(contact, ""))
+        return known.isBlank() || longId.isBlank() || known == longId
+    }
+
+    /** Vom Kontakt ist nur die kurze ID bekannt. Ohne die lange kann ihm die App nicht antworten. */
+    fun isUnknown(contact: Contact): Boolean = fullOrBlank(of(contact, "")).isBlank()
 }

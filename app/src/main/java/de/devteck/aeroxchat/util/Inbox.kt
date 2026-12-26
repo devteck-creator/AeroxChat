@@ -29,6 +29,7 @@ object Inbox {
             .put("timestamp", env.timestamp)
             .put("msgType", env.msgType)
             .put("durationMs", env.durationMs)
+            .put("longId", env.longId)
         // Eine Zeile Angaben, danach der Inhalt: Als JSON lägen große Medien mehrfach im Speicher.
         val head = (o.toString() + "\n").toByteArray(Charsets.UTF_8)
         SecureFileStore.writeBytes(File(dir, name), head + env.encryptedPayloadBase64.toByteArray(Charsets.UTF_8))
@@ -56,7 +57,8 @@ object Inbox {
                     signatureBase64 = o.optString("signature", ""),
                     timestamp = o.getLong("timestamp"),
                     msgType = o.optString("msgType", "text"),
-                    durationMs = o.optLong("durationMs", 0L)
+                    durationMs = o.optLong("durationMs", 0L),
+                    longId = o.optString("longId", "")
                 )
             } catch (_: Exception) {
                 file.delete() // unlesbar: kann nie verarbeitet werden

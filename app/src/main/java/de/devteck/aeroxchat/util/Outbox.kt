@@ -82,6 +82,7 @@ object Outbox {
         o.put("timestamp", env.timestamp)
         o.put("pass", env.pass)
         if (env.sentAt > 0L) o.put("sentAt", env.sentAt)
+        if (env.longId.isNotEmpty()) o.put("longId", env.longId)
         env.unwrapped?.let { inner -> o.put("unwrapped", JSONObject().also { write(it, inner) }) }
     }
 
@@ -97,6 +98,7 @@ object Outbox {
         durationMs = o.optLong("durationMs", 0L),
         pass = o.optString("pass", ""),
         sentAt = o.optLong("sentAt", 0L),
+        longId = o.optString("longId", ""),
         unwrapped = o.optJSONObject("unwrapped")?.let { read(it) }
     )
 
@@ -168,7 +170,9 @@ object Outbox {
         messageId: String? = null
     ): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val sentAt = if (contactId == null || messageId == null) 0L else MessageOrder.sentAt(LocalStorageManager.getChatMessages(context, contactId), messageId)
-        sendNow(context, client, envelope.copy(sentAt = sentAt), contactId, messageId)
+        // Die Adresse gleich festhalten: Bis zum nächsten Versuch kann der Kontakt gelöscht sein.
+        val longId = de.devteck.aeroxchat.network.WireId.fullOrBlank(de.devteck.aeroxchat.crypto.E2ee.address(context, envelope))
+        sendNow(context, client, envelope.copy(sentAt = sentAt, longId = longId), contactId, messageId)
     }
 
     private suspend fun sendNow(

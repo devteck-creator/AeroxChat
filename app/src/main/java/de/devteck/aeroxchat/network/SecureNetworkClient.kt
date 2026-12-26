@@ -40,7 +40,12 @@ data class EncryptedMessageEnvelope(
     /** Eingehend: kam über die eigene Einladung (QR-Code) und enthält eine ContactNote. */
     val viaInvite: Boolean = false,
     /** Wann der Absender geschrieben hat. Reist nur im verschlüsselten Inhalt mit, siehe MessageOrder. 0 = unbekannt. */
-    val sentAt: Long = 0L
+    val sentAt: Long = 0L,
+    /**
+     * Lange Aerox-ID der Gegenseite, leer wenn unbekannt. Eingehend: der Absender, wie ihn der Server geprüft hat.
+     * Ausgehend: die Adresse, denn bis zum Senden kann der Kontakt schon gelöscht sein.
+     */
+    val longId: String = ""
 )
 
 class SecureNetworkClient(
@@ -83,6 +88,9 @@ class SecureNetworkClient(
      */
     suspend fun sendMessage(envelope: EncryptedMessageEnvelope, address: String = envelope.recipientId): Result<Boolean> = withContext(Dispatchers.IO) {
         val sealed = de.devteck.aeroxchat.crypto.SealedEnvelope.isSealed(envelope.encryptedPayloadBase64)
+        // An eine kurze ID stellt der Server nicht zu. Die Nachricht wartet, bis die lange oder der Schlüssel da ist.
+        if (!sealed && !de.devteck.aeroxchat.crypto.AeroxId.isFull(address))
+            return@withContext Result.failure(SendFailedException(SendError.OTHER, "lange Aerox-ID fehlt"))
         var lastException: Exception? = null
         for (attempt in 1..3) {
             val viaTor = sealed && Tor.inUse()
@@ -177,7 +185,8 @@ class SecureNetworkClient(
                                 signatureBase64 = msgObj.optString("signature", "MOCK_SIGNATURE"),
                                 timestamp = msgObj.optLong("timestamp", System.currentTimeMillis()),
                                 msgType = msgObj.optString("msgType", "text"),
-                                durationMs = msgObj.optLong("durationMs", 0L)
+                                durationMs = msgObj.optLong("durationMs", 0L),
+                                longId = WireId.fullOrBlank(msgObj.optString("senderId", ""))
                             )
                         )
                     }
@@ -195,7 +204,8 @@ class SecureNetworkClient(
                                 signatureBase64 = item.optString("signature", "MOCK_SIGNATURE"),
                                 timestamp = item.optLong("timestamp", System.currentTimeMillis()),
                                 msgType = item.optString("msgType", "text"),
-                                durationMs = item.optLong("durationMs", 0L)
+                                durationMs = item.optLong("durationMs", 0L),
+                                longId = WireId.fullOrBlank(item.optString("senderId", ""))
                             )
                         )
                     }

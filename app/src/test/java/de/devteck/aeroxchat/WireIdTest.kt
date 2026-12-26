@@ -3,8 +3,13 @@ package de.devteck.aeroxchat
 import de.devteck.aeroxchat.crypto.AeroxId
 import de.devteck.aeroxchat.crypto.DeliveryPass
 import de.devteck.aeroxchat.model.Contact
+import de.devteck.aeroxchat.network.EncryptedMessageEnvelope
+import de.devteck.aeroxchat.network.SecureNetworkClient
+import de.devteck.aeroxchat.network.SendError
+import de.devteck.aeroxchat.network.SendFailedException
 import de.devteck.aeroxchat.network.WireId
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.security.KeyPairGenerator
@@ -34,6 +39,35 @@ class WireIdTest {
         assertEquals(full, WireId.of(contact(fullId = full), short)) // lang eingetippt, Schlüssel fehlt noch
         assertEquals(short, WireId.of(contact(), short)) // kurz eingetippt
         assertEquals(short, WireId.of(null, short))
+    }
+
+    @Test
+    fun anotherKeyWithTheSameShortIdIsNotTheContact() {
+        val other = AeroxId.full(Base64.getEncoder().encodeToString("ein anderer Schlüssel".toByteArray()))
+        for (c in listOf(contact(b64), contact(fullId = full))) {
+            assertTrue(WireId.isFrom(c, full))
+            assertTrue(WireId.isFrom(c, "")) // vom Server nicht genannt
+            assertFalse(WireId.isFrom(c, other))
+            assertFalse(WireId.isUnknown(c))
+        }
+        assertTrue(WireId.isUnknown(contact()))
+        assertTrue(WireId.isFrom(contact(), other))
+        assertTrue(WireId.isFrom(null, other))
+    }
+
+    @Test
+    fun onlyLongIdsAreAddresses() {
+        assertEquals(full, WireId.fullOrBlank(full))
+        listOf("", short, full.lowercase(), full.dropLast(5)).forEach { assertEquals(it, "", WireId.fullOrBlank(it)) }
+    }
+
+    /** An eine kurze ID geht nichts hinaus, auch kein Versuch. Die ungültige Serveradresse würde sonst einen anderen Fehler ergeben. */
+    @Test
+    fun nothingIsSentToAShortId() = kotlinx.coroutines.runBlocking {
+        val env = EncryptedMessageEnvelope("m", short, short, "AAAA", "", "")
+        val error = SecureNetworkClient("https://localhost:1").sendMessage(env, short).exceptionOrNull()
+        assertEquals("lange Aerox-ID fehlt", (error as SendFailedException).message)
+        assertEquals(SendError.OTHER, error.error)
     }
 
     @Test

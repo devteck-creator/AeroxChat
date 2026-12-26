@@ -105,10 +105,10 @@ class DeliveryTest {
         val dir = tmp.root
         Inbox.put(dir, env("1"), now = 1L)
         Inbox.put(dir, env("1"), now = 2L)
-        Inbox.put(dir, env("2"), now = 3L)
+        Inbox.put(dir, env("2").copy(longId = "AER-lang"), now = 3L)
         val seen = mutableListOf<String>()
-        Inbox.drain(dir) { seen.add(it.messageId); true }
-        assertEquals(listOf("1", "2"), seen)
+        Inbox.drain(dir) { seen.add(it.messageId + it.longId); true }
+        assertEquals(listOf("1", "2AER-lang"), seen)
     }
 
     @Test
