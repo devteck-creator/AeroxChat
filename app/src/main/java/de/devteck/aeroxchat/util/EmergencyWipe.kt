@@ -26,6 +26,7 @@ object EmergencyWipe {
     fun destroyKeys(context: Context) {
         val app = context.applicationContext
         try { app.stopService(Intent(app, TrivorBackgroundService::class.java)) } catch (_: Exception) {}
+        de.devteck.aeroxchat.service.Wake.cancel(app)
         de.devteck.aeroxchat.tor.Tor.kill(app)
         try { SecureFileStore.deleteKey() } catch (_: Exception) {}
         try { de.devteck.aeroxchat.crypto.Vault.forget(); de.devteck.aeroxchat.crypto.VaultKeys.deleteKey() } catch (_: Exception) {}

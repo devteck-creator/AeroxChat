@@ -118,7 +118,8 @@ anderen offenen Steuernachrichten werden verworfen. Ist etwas nicht lesbar, ersc
 - **Kontaktaufnahme:** Ohne gültige Einladung laufen Anfrage, Annahme, erster Schlüsselaustausch und die Verteilung des ersten Ausweises
   angemeldet. Mit Einladung sieht der Server, dass jemand angefragt wird, aber nicht von wem. Beim Scannen sind beide Handys oft im selben WLAN:
   Ohne Tor lässt sich die Anfrage über die IP-Adresse leicht zuordnen.
-- **QR-Code ist kein Geheimnis:** Wer ihn hat, kann Anfragen schicken und den Namen darin frei wählen. Bewiesen ist nur die Aerox-ID.
+- **QR-Code ist kein Geheimnis:** Wer ihn hat, kann Anfragen schicken. Bewiesen ist nur die Aerox-ID. Den Namen enthält er ab 2.8.0 nicht
+  mehr (2.5.0 bis 2.7.0 schon), er kommt verschlüsselt nach dem Annehmen. Aus älteren Codes zeigt die App ihn weiterhin an.
 - **Erzwungene Nachfrage:** Lehnt ein manipulierter Server gültige Ausweise ab, verraten die Nachfragen, welche Kontakte es gibt.
   Nachrichten gehen trotzdem nicht offen hinaus.
 - **Zeitmuster:** Bestätigungen kommen 2 bis 15 Sekunden verzögert, Schlüssel und Ausweise mit zufälligen Pausen. Ein

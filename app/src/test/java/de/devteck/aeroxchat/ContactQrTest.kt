@@ -60,24 +60,25 @@ class ContactQrTest {
         assertEquals(bob.key, json.optString("key", ""))
     }
 
-    /** Der Name steht im Code, macht ihn aber nie größer als 65 × 65 Kästchen und enthält nur ASCII. */
+    /** Lesen kann den Code jeder, der ihn sieht. Deshalb steht kein Name darin, und er bleibt bei höchstens 65 × 65 Kästchen. */
     @Test
-    fun nameIsInTheCodeWithoutMakingItBigger() {
+    fun codeHoldsOnlyIdKeyAndInvite() {
         val invite = "abcdefgh." + "A".repeat(151) // so lang wie eine echte, siehe InviteTextTest
-        fun name(n: String): String {
-            val text = ContactQr.encode(bob.id, bob.key, invite, n)
-            assertTrue("$n: ${text.length}", text.length <= ContactQr.MAX_LENGTH && text.all { it in ' '..'~' })
-            val m = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.L, EncodeHintType.MARGIN to 0))
-            assertTrue("$n: ${m.width}", m.width <= 65)
-            return (ContactQr.parse(text) as ContactQr.Result.Full).name
-        }
+        val text = ContactQr.encode(bob.id, bob.key, invite)
+        assertEquals(setOf("id", "key", "i"), JSONObject(text).keys().asSequence().toSet())
+        assertTrue("${text.length}", text.length <= ContactQr.MAX_LENGTH && text.all { it in ' '..'~' })
+        val m = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.L, EncodeHintType.MARGIN to 0))
+        assertTrue("${m.width}", m.width <= 65)
+        assertEquals("", (ContactQr.parse(text) as ContactQr.Result.Full).name)
+    }
+
+    /** Codes aus 2.5.0 bis 2.7.0 enthalten den Namen. */
+    @Test
+    fun nameFromAnOlderCodeIsStillRead() {
+        fun name(field: String) = (ContactQr.parse("{\"id\":\"${bob.id}\",\"key\":\"${bob.key}\",\"name\":\"$field\"}") as ContactQr.Result.Full).name
         assertEquals("Leon", name("Leon"))
-        assertEquals("Jörg", name("Jörg"))
-        assertEquals("A\"b\\c", name("A\"b\\c"))
-        assertEquals("", name(""))
-        assertTrue("Maximiliane Musterfrau".startsWith(name("Maximiliane Musterfrau")))
-        val emoji = name("Li \uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00")
-        assertFalse(emoji.isNotEmpty() && emoji.last().isHighSurrogate())
+        assertEquals("Jörg", name("J\\u00f6rg"))
+        assertEquals("A\"b\\c", name("A\\\"b\\\\c"))
     }
 
     @Test

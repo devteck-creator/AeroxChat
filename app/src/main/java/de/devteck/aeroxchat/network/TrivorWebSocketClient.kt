@@ -10,7 +10,10 @@ import kotlin.math.min
 class TrivorWebSocketClient(
     private val trivorId: String,
     private val onMessageReceived: (EncryptedMessageEnvelope) -> Unit,
-    private val onConnected: () -> Unit = {},
+    /** true: nur vorsorglich erneuert, siehe [renew]. */
+    private val onConnected: (Boolean) -> Unit = {},
+    /** Eine bestehende Verbindung ist abgerissen. */
+    private val onLost: () -> Unit = {},
     /** Ältester noch gültiger Zustellausweis, 0 = keine Einschränkung. */
     private val passMin: () -> Long = { 0L },
     /** Älteste noch gültige Einladung, 0 = keine Einschränkung. */
@@ -38,6 +41,15 @@ class TrivorWebSocketClient(
         reconnectAttempt = 0
         wake.trySend(Unit)
         webSocket?.cancel()
+    }
+
+    @Volatile
+    private var renewing = false
+
+    /** Ersetzt eine Verbindung, die vielleicht schon tot ist. Anders als nach einem Abriss ist dabei nichts nachzuholen. */
+    fun renew() {
+        renewing = true
+        reconnect()
     }
 
     private val client = OkHttpClient.Builder()
@@ -89,7 +101,7 @@ class TrivorWebSocketClient(
                 reconnectAttempt = 0 // Reset backoff on successful connection
                 connectedAt = System.currentTimeMillis()
                 isConnected = true
-                onConnected()
+                onConnected(renewing.also { renewing = false })
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -128,13 +140,13 @@ class TrivorWebSocketClient(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                isConnected = false
+                lost()
                 Log.d("TrivorWebSocket", "WebSocket closed: $reason (code: $code)")
                 if (continuation.isActive) continuation.resumeWith(Result.success(Unit))
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                isConnected = false
+                lost()
                 Log.e("TrivorWebSocket", "WebSocket failure: ${t.localizedMessage}")
                 if (continuation.isActive) continuation.resumeWith(Result.success(Unit))
             }
@@ -144,6 +156,13 @@ class TrivorWebSocketClient(
             webSocket?.close(1000, "Cancelled")
             webSocket = null
         }
+    }
+
+    private fun lost() {
+        val was = isConnected
+        isConnected = false
+        if (!was) renewing = false // Auch die neue Verbindung kommt nicht zustande: Es war doch ein Abriss.
+        else if (!renewing) onLost()
     }
 
     fun sendText(jsonText: String): Boolean {

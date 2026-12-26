@@ -82,10 +82,70 @@ class TrivorBackgroundService : Service() {
         /** So lange nach dem Verbinden wird öfter abgeholt: Der Server trägt eine alte Verbindung erst spät aus. */
         private const val SETTLE_MS = 90_000L
         private const val TICK_MS = 3_000L
+        /** So lange bleibt das Handy nach einer Nachricht wach, damit auch die Empfangsbestätigung hinausgeht. */
+        private const val RECEIVE_MS = 30_000L
+
+        @Volatile
+        private var current: TrivorBackgroundService? = null
+
+        /** Prüft die Verbindung des laufenden Dienstes. false: Er läuft nicht. */
+        fun check(): Boolean = current?.checkConnection() != null
+    }
+
+    private val wakeLock by lazy {
+        getSystemService(android.os.PowerManager::class.java)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "aeroxchat:empfang").apply { setReferenceCounted(false) }
+    }
+    private var awakeUntil = 0L
+
+    /** Hält das Handy höchstens [ms] wach. Ein längeres Halten bleibt bestehen. */
+    private fun stayAwake(ms: Long): Long = synchronized(wakeLock) {
+        val until = android.os.SystemClock.elapsedRealtime() + ms
+        if (until > awakeUntil) try {
+            wakeLock.acquire(ms)
+            awakeUntil = until
+        } catch (_: Exception) {}
+        awakeUntil
+    }
+
+    /** Gibt frei, sofern seit [until] niemand länger wach bleiben wollte. */
+    private fun maySleep(until: Long) = synchronized(wakeLock) {
+        if (awakeUntil == until) {
+            awakeUntil = 0L
+            try { if (wakeLock.isHeld) wakeLock.release() } catch (_: Exception) {}
+        }
+    }
+
+    /** Schlafzeit des Handys, als die Verbindung entstand. */
+    @Volatile
+    private var asleepWhenConnected = 0L
+    @Volatile
+    private var polledAt = 0L
+
+    /** Vom Alarm geweckt: abholen und eine Verbindung ersetzen, die im Schlaf abgerissen sein kann. */
+    private fun checkConnection() {
+        if ((getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).activeNetwork == null) return
+        val until = stayAwake(Wake.CHECK_MS)
+        serviceScope.launch {
+            val start = android.os.SystemClock.elapsedRealtime()
+            val ws = webSocketClient
+            val stale = Wake.isStale(Wake.asleepMs(), asleepWhenConnected)
+            if (stale) networkClient.networkBack() // Auch das Abholen soll nicht an einer toten Verbindung hängen.
+            if (ws != null) {
+                if (!ws.isConnected) ws.reconnect() else if (stale) ws.renew()
+            }
+            pollNow.trySend(Unit)
+            outboxNow.trySend(Unit)
+            withTimeoutOrNull(Wake.CHECK_MS) {
+                do delay(300) while (polledAt < start || webSocketClient?.isConnected != true || working.get() > 0)
+            }
+            maySleep(until)
+        }
     }
 
     override fun onCreate() {
         super.onCreate()
+        current = this
         networkClient = SecureNetworkClient("https://trivor.devteck.de/api/v1")
         de.devteck.aeroxchat.util.AppSettings.load(applicationContext)
         de.devteck.aeroxchat.tor.Tor.start(applicationContext)
@@ -97,11 +157,15 @@ class TrivorBackgroundService : Service() {
             ?: CryptoManager.getKeyPair()?.let { CryptoManager.generateTrivorId(it.public) }
             ?: run { stopSelf(); return START_NOT_STICKY }
 
+        Wake.schedule(applicationContext)
         try {
             startForeground(1337, createForegroundNotification())
+            NotificationHelper.hidePaused(applicationContext)
+            stayAwake(Wake.CHECK_MS) // Vom Alarm oder nach dem Einschalten gestartet: erst verbinden, dann schlafen.
         } catch (e: IllegalStateException) {
-            // Android erlaubt den Neustart im Hintergrund gerade nicht. Beim nächsten Öffnen der App startet der Dienst wieder.
+            // Android erlaubt den Neustart im Hintergrund gerade nicht. Der Alarm versucht es wieder, sicher geht es beim Öffnen der App.
             android.util.Log.w("TrivorBackgroundService", "Nicht gestartet: ${e.javaClass.simpleName}")
+            NotificationHelper.showPaused(applicationContext)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -111,15 +175,20 @@ class TrivorBackgroundService : Service() {
             webSocketClient = TrivorWebSocketClient(
                 trivorId,
                 onMessageReceived = { env ->
+                    stayAwake(RECEIVE_MS)
                     working.incrementAndGet()
                     serviceScope.launch { try { processEnvelope(env) } finally { working.decrementAndGet() } }
                 },
-                onConnected = {
+                onConnected = { renewed ->
+                    asleepWhenConnected = Wake.asleepMs()
                     pollNow.trySend(Unit)
-                    reconnected = true
+                    // Nach dem vorsorglichen Erneuern nichts vorziehen, sonst ginge alles Unbestätigte alle zehn Minuten hinaus.
+                    if (!renewed) reconnected = true
                     forceOutbox = true // Jetzt geht das Netz sicher.
                     outboxNow.trySend(Unit)
                 },
+                // Sonst schläft das Handy ein, bevor die neue Verbindung steht.
+                onLost = { stayAwake(Wake.CHECK_MS) },
                 passMin = { Passes.minimum(applicationContext) },
                 inviteMin = { de.devteck.aeroxchat.crypto.Invites.minimum(applicationContext) }
             ).apply { start() }
@@ -141,6 +210,8 @@ class TrivorBackgroundService : Service() {
                     lastPoll = now
                     try {
                         networkClient.pollMessages(trivorId, Passes.minimum(applicationContext), de.devteck.aeroxchat.crypto.Invites.minimum(applicationContext)).onSuccess { envelopes ->
+                            polledAt = android.os.SystemClock.elapsedRealtime()
+                            if (envelopes.isNotEmpty()) stayAwake(RECEIVE_MS)
                             val ws = webSocketClient
                             // Seit dem letzten Abholen verbunden und trotzdem kam etwas nur hier an: Der Server kennt die Verbindung nicht mehr.
                             val lost = settled && ws != null && ws.connectedAt < before && envelopes.any { it.messageId.isNotBlank() && !ws.wasPushed(it.messageId) }
@@ -962,6 +1033,8 @@ class TrivorBackgroundService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        current = null
+        synchronized(wakeLock) { try { if (wakeLock.isHeld) wakeLock.release() } catch (_: Exception) {} }
         networkCallback?.let {
             try {
                 (getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).unregisterNetworkCallback(it)

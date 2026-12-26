@@ -184,6 +184,13 @@ fun SecurityInfoScreen(
             )
 
             SecurityFeatureCard(
+                icon = Icons.Default.Speed,
+                title = "Empfang ohne Google",
+                subtitle = "Kein Push-Dienst eines Drittanbieters",
+                description = "AeroxChat hält die Verbindung zum Server selbst offen. Deshalb erfährt kein Push-Dienst, wann du Nachrichten bekommst. Nach dem Einschalten des Handys und nach einem Update startet der Empfang von selbst, und im Ruhezustand prüft die App die Verbindung etwa alle zehn Minuten. Pünktlich klappt das nur, wenn Android bei AeroxChat keinen Akku spart (Einstellungen, Empfang). Beendest du die App in den Android-Einstellungen mit „Stopp erzwingen“, kommt nichts mehr an, bis du sie öffnest."
+            )
+
+            SecurityFeatureCard(
                 icon = Icons.Default.Dns,
                 title = "Nur verschlüsselte Verbindung (HTTPS)",
                 subtitle = "Unverschlüsselter Datenverkehr ist verboten",
@@ -215,7 +222,7 @@ fun SecurityInfoScreen(
                 icon = Icons.Default.VpnKey,
                 title = "Kontakte prüfen",
                 subtitle = "Voller Schlüssel im QR-Code",
-                description = "Dein QR-Code enthält deinen vollständigen Schlüssel und deinen Namen. Wer ihn direkt von deinem Handy scannt, hat dich geprüft, und seine App akzeptiert nur noch diesen Schlüssel. Eine geteilte Einladung enthält dasselbe als Text, könnte unterwegs aber ausgetauscht werden: Der Kontakt gilt deshalb erst nach einem Vergleich als geprüft. Tippst du die lange Aerox-ID ein (acht Vierergruppen, ab Version 2.5.0), nimmt die App nur einen Schlüssel an, der genau dazu passt. Das schützt nur, wenn du die ID auf einem sicheren Weg bekommen hast, deshalb gilt auch dieser Kontakt zuerst als nicht geprüft. Kurze IDs mit drei Vierergruppen lassen sich mit sehr viel Rechenleistung nachahmen, deshalb nimmt die App sie nicht mehr an."
+                description = "Dein QR-Code enthält deinen vollständigen Schlüssel, aber nicht deinen Namen. Den bekommt dein Kontakt verschlüsselt, sobald ihr verbunden seid. Wer den Code direkt von deinem Handy scannt, hat dich geprüft, und seine App akzeptiert nur noch diesen Schlüssel. Eine geteilte Einladung enthält dasselbe als Text, könnte unterwegs aber ausgetauscht werden: Der Kontakt gilt deshalb erst nach einem Vergleich als geprüft. Tippst du die lange Aerox-ID ein (acht Vierergruppen, ab Version 2.5.0), nimmt die App nur einen Schlüssel an, der genau dazu passt. Das schützt nur, wenn du die ID auf einem sicheren Weg bekommen hast, deshalb gilt auch dieser Kontakt zuerst als nicht geprüft. Kurze IDs mit drei Vierergruppen lassen sich mit sehr viel Rechenleistung nachahmen, deshalb nimmt die App sie nicht mehr an."
             )
 
             SecurityFeatureCard(
@@ -259,7 +266,7 @@ fun SecurityInfoScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = "AeroxChat v2.4.0 • devteck.de",
+                text = "AeroxChat v${de.devteck.aeroxchat.BuildConfig.VERSION_NAME} • devteck.de",
                 fontSize = 12.sp,
                 color = AppTextMuted,
                 fontFamily = FontFamily.Monospace,

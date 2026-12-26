@@ -57,6 +57,33 @@ object NotificationHelper {
         }
     }
 
+    private const val PAUSED_ID = 1002
+
+    /** Android hat den Empfang beendet und lässt ihn nicht von selbst weiterlaufen. Ohne Hinweis fiele das niemandem auf. */
+    fun showPaused(context: Context) {
+        createNotificationChannel(context)
+        val open = PendingIntent.getActivity(
+            context, PAUSED_ID, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        try {
+            NotificationManagerCompat.from(context).notify(
+                PAUSED_ID,
+                NotificationCompat.Builder(context, CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.ic_lock_lock)
+                    .setContentTitle("Empfang angehalten")
+                    .setContentText("Tippe hier, um wieder Nachrichten zu empfangen.")
+                    .setOnlyAlertOnce(true)
+                    .setAutoCancel(true)
+                    .setContentIntent(open)
+                    .build()
+            )
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun hidePaused(context: Context) = NotificationManagerCompat.from(context).cancel(PAUSED_ID)
+
     private fun createNotificationChannel(context: Context) {
         val channel = NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_HIGH).apply {
             description = "Kanal für neue Chat-Nachrichten"

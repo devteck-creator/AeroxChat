@@ -11,7 +11,8 @@ import java.util.Base64
  * finden. Deshalb steht der ganze Schlüssel im Code: Wer ihn scannt, akzeptiert danach nur noch genau diesen.
  *
  * Dazu kommt ab 2.2.0 die [Invitation] ("i"). Ältere App-Versionen lesen den Code trotzdem und überspringen sie.
- * Ab 2.5.0 steht auch der Name darin, soweit er ohne größere Kästchenzahl passt. Den ganzen schickt die App beim Annehmen.
+ * Nur von 2.5.0 bis 2.7.0 stand auch der Name darin. Seit 2.8.0 fehlt er wieder: Lesen könnte ihn jeder, der den Code sieht.
+ * Den Namen schickt die App verschlüsselt beim Annehmen. Aus älteren Codes wird er weiterhin gelesen.
  *
  * Das Format {"id":...,"key":...} lesen auch ältere App-Versionen. Reine Funktionen, per Unit-Test geprüft.
  */
@@ -32,22 +33,8 @@ object ContactQr {
     }
 
     // Von Hand gebaut: JSONObject würde "/" im Schlüssel maskieren und den Code unnötig vergrößern.
-    fun encode(id: String, keyB64: String, invite: String = "", name: String = ""): String {
-        val base = "{\"id\":\"$id\",\"key\":\"$keyB64\"" + (if (invite.isEmpty()) "" else ",\"i\":\"$invite\"")
-        val room = MAX_LENGTH - base.length - NAME_FIELD.length - 2
-        val shown = StringBuilder()
-        for (c in ContactNote.cleanName(name)) {
-            // Nur ASCII im Code, siehe QrCodeGenerator.
-            val next = if (c == '"' || c == '\\') "\\$c" else if (c in ' '..'~') "$c" else "\\u%04x".format(java.util.Locale.ROOT, c.code)
-            // Hälften eines Emojis gehören zusammen.
-            val need = if (c.isHighSurrogate()) next.length * 2 else next.length
-            if (shown.length + need > room) break
-            shown.append(next)
-        }
-        return base + (if (shown.isBlank()) "" else "$NAME_FIELD$shown\"") + "}"
-    }
-
-    private const val NAME_FIELD = ",\"name\":\""
+    fun encode(id: String, keyB64: String, invite: String = ""): String =
+        "{\"id\":\"$id\",\"key\":\"$keyB64\"" + (if (invite.isEmpty()) "" else ",\"i\":\"$invite\"") + "}"
 
     /** So viele Zeichen passen in einen Code mit 65 × 65 Kästchen (Version 12, Stufe L). Größere sind schwerer zu scannen. */
     internal const val MAX_LENGTH = 367

@@ -5,6 +5,8 @@ import de.devteck.aeroxchat.crypto.Vault
 import de.devteck.aeroxchat.crypto.VaultKeys
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -27,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
@@ -75,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.devteck.aeroxchat.security.AppLockState
+import de.devteck.aeroxchat.service.Wake
 import de.devteck.aeroxchat.ui.onboarding.OnboardingViewModel
 import de.devteck.aeroxchat.ui.theme.AppAccent
 import de.devteck.aeroxchat.ui.theme.AppBackground
@@ -231,6 +235,10 @@ fun SettingsScreen(
                 )
             }
 
+            // ---- Empfang ----
+            GroupLabel("EMPFANG")
+            GroupCard { BatteryRow() }
+
             // ---- App-Sperre ----
             GroupLabel("APP-SPERRE")
             GroupCard {
@@ -317,6 +325,25 @@ fun SettingsScreen(
 // ---------------------------------------------------------------------------------------------
 // Bausteine
 // ---------------------------------------------------------------------------------------------
+
+/** Ausnahme vom Akku-Sparen. Erteilt und zurückgenommen wird sie in Android. */
+@Composable
+private fun BatteryRow() {
+    val context = LocalContext.current
+    var exempt by remember { mutableStateOf(Wake.isExempt(context)) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { exempt = Wake.isExempt(context) }
+    ActionRow(
+        icon = Icons.Default.BatteryFull,
+        title = "Zuverlässig im Hintergrund",
+        subtitle = if (exempt) "Android spart bei AeroxChat keinen Akku." else "Android spart Akku, Nachrichten können später kommen.",
+        trailing = if (exempt) "Aktiv" else "Aus",
+        onClick = {
+            try { launcher.launch(Wake.exemptionIntent(context)) } catch (_: Exception) {
+                Toast.makeText(context, "Bitte in den Android-Einstellungen unter Akku ändern", Toast.LENGTH_LONG).show()
+            }
+        }
+    )
+}
 
 /** Schalter für den starken Schutz: Chats lassen sich nur nach Entsperren mit der Handy-Sperre lesen. */
 @Composable

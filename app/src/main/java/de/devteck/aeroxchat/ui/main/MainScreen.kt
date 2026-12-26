@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -44,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState
@@ -102,13 +104,30 @@ fun MainScreen(
         }
     }
 
+    var mayAskBattery by remember { mutableStateOf(false) }
     val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
-    ) { _ -> }
+    ) { _ -> mayAskBattery = true }
     LaunchedEffect(Unit) {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
             permissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-        }
+        } else mayAskBattery = true
+    }
+    if (mayAskBattery && !de.devteck.aeroxchat.util.AppSettings.values.batteryAsked && !de.devteck.aeroxchat.service.Wake.isExempt(context)) {
+        fun asked() = de.devteck.aeroxchat.util.AppSettings.update(context) { it.copy(batteryAsked = true) }
+        AlertDialog(
+            onDismissRequest = ::asked,
+            containerColor = de.devteck.aeroxchat.ui.theme.AppSurface,
+            title = { Text("Nachrichten pünktlich empfangen?") },
+            text = { Text("AeroxChat nutzt keinen Push-Dienst von Google und hält die Verbindung selbst. Spart Android bei der App Akku, kommen Nachrichten manchmal später oder erst, wenn du sie öffnest.\n\nMit der Ausnahme verbraucht die App etwas mehr Akku. Ändern kannst du das jederzeit in den Einstellungen.", color = AppTextMuted) },
+            confirmButton = {
+                TextButton(onClick = {
+                    asked()
+                    try { context.startActivity(de.devteck.aeroxchat.service.Wake.exemptionIntent(context)) } catch (_: Exception) {}
+                }) { Text("Erlauben", color = AppAccent) }
+            },
+            dismissButton = { TextButton(onClick = ::asked) { Text("Nicht jetzt", color = AppTextMuted) } }
+        )
     }
 
     LaunchedEffect(selectedContact) {
