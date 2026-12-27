@@ -47,6 +47,9 @@ class TrivorBackgroundService : Service() {
     private var resendNow = false
     private val pollNow = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
 
+    private val fetched by lazy { de.devteck.aeroxchat.util.Fetched(applicationContext.filesDir) }
+    private val largeRetry = de.devteck.aeroxchat.util.LargeRetry()
+
     /** Nachrichten vom WebSocket, die gerade verarbeitet werden. */
     private val working = java.util.concurrent.atomic.AtomicInteger(0)
 
@@ -177,7 +180,7 @@ class TrivorBackgroundService : Service() {
                 onMessageReceived = { env ->
                     stayAwake(RECEIVE_MS)
                     working.incrementAndGet()
-                    serviceScope.launch { try { processEnvelope(env) } finally { working.decrementAndGet() } }
+                    serviceScope.launch { try { receive(env) } finally { working.decrementAndGet() } }
                 },
                 onConnected = { renewed ->
                     asleepWhenConnected = Wake.asleepMs()
@@ -209,15 +212,26 @@ class TrivorBackgroundService : Service() {
                     val before = lastPoll
                     lastPoll = now
                     try {
-                        networkClient.pollMessages(trivorId, Passes.minimum(applicationContext), de.devteck.aeroxchat.crypto.Invites.minimum(applicationContext)).onSuccess { envelopes ->
-                            polledAt = android.os.SystemClock.elapsedRealtime()
-                            if (envelopes.isNotEmpty()) stayAwake(RECEIVE_MS)
-                            val ws = webSocketClient
-                            // Seit dem letzten Abholen verbunden und trotzdem kam etwas nur hier an: Der Server kennt die Verbindung nicht mehr.
-                            val lost = settled && ws != null && ws.connectedAt < before && envelopes.any { it.messageId.isNotBlank() && !ws.wasPushed(it.messageId) }
-                            envelopes.forEach { env -> processEnvelope(env) }
-                            if (lost) ws.reconnect()
-                        }
+                        do {
+                            var more = false
+                            val stored = fetched.toConfirm()
+                            networkClient.pollMessages(
+                                trivorId, Passes.minimum(applicationContext), de.devteck.aeroxchat.crypto.Invites.minimum(applicationContext),
+                                stored, smallOnly = largeRetry.isPaused(android.os.SystemClock.elapsedRealtime())
+                            ).onSuccess { envelopes ->
+                                polledAt = android.os.SystemClock.elapsedRealtime()
+                                fetched.confirmed(stored)
+                                if (envelopes.isNotEmpty()) stayAwake(RECEIVE_MS)
+                                val ws = webSocketClient
+                                // Seit dem letzten Abholen verbunden und trotzdem kam etwas nur hier an: Der Server kennt die Verbindung nicht mehr.
+                                val lost = settled && ws != null && ws.connectedAt < before && envelopes.any { it.messageId.isNotBlank() && !ws.wasPushed(it.messageId) }
+                                val ok = envelopes.map { receive(it) }.all { it }
+                                if (envelopes.any { it.encryptedPayloadBase64.length > SecureNetworkClient.LARGE_POLL }) largeRetry.succeeded()
+                                if (lost) ws.reconnect()
+                                // Sofort bestätigen, dabei kommt die nächste Portion.
+                                more = ok && fetched.toConfirm().isNotEmpty()
+                            }.onFailure { pollBroken(it) }
+                        } while (more && isActive)
                     } catch (_: Exception) {}
                 }
                 // Wartet höchstens 3 s, wird aber sofort geweckt, wenn der WebSocket sich verbindet.
@@ -255,6 +269,27 @@ class TrivorBackgroundService : Service() {
         }
 
         return START_STICKY
+    }
+
+    /** Verarbeitet eine Nachricht vom Server und merkt sie zum Bestätigen vor. false: hat nicht geklappt, er liefert sie noch einmal. */
+    @Synchronized
+    private fun receive(env: EncryptedMessageEnvelope): Boolean {
+        if (!fetched.begin(env.ref)) return true
+        val ok = try {
+            processEnvelope(env)
+        } catch (e: Exception) {
+            android.util.Log.e("Empfang", "Nicht gespeichert: ${e.javaClass.simpleName}")
+            false
+        }
+        if (ok) fetched.finished(env.ref)
+        return ok
+    }
+
+    private fun pollBroken(e: Throwable) {
+        if (e !is de.devteck.aeroxchat.network.PollBrokenException) return
+        if (e.large || e.outOfMemory) largeRetry.failed(android.os.SystemClock.elapsedRealtime())
+        // Passt nie in den Speicher: nach einigen Versuchen aufgeben, der Kontakt sendet sie viel später noch einmal.
+        if (e.outOfMemory) e.refs.forEach { fetched.begin(it) }
     }
 
     @Volatile
@@ -314,6 +349,7 @@ class TrivorBackgroundService : Service() {
                 private fun back(changed: Boolean) {
                     if (changed) {
                         networkClient.networkBack()
+                        largeRetry.networkBack()
                         de.devteck.aeroxchat.tor.Tor.networkBack()
                         de.devteck.aeroxchat.util.Intros.networkBack()
                         webSocketClient?.reconnect()
@@ -328,17 +364,18 @@ class TrivorBackgroundService : Service() {
         } catch (_: Exception) {}
     }
 
+    /** true: gespeichert oder bewusst verworfen. */
     @Synchronized
-    private fun processEnvelope(rawEnv: EncryptedMessageEnvelope) {
+    private fun processEnvelope(rawEnv: EncryptedMessageEnvelope): Boolean {
         synchronized(Vault.gate) {
             val dir = applicationContext.filesDir
             // Gesperrt, oder noch Älteres im Briefkasten: hinten anstellen, damit die Reihenfolge bleibt.
             if (Vault.isLocked(dir) || !Inbox.isEmpty(dir)) {
                 Inbox.put(dir, rawEnv)
                 if (Vault.isLocked(dir)) notifyWhileLocked(rawEnv)
-                return
+                return true
             }
-            handleEnvelope(rawEnv)
+            return handleEnvelope(rawEnv)
         }
     }
 
@@ -402,20 +439,29 @@ class TrivorBackgroundService : Service() {
         }
     }
 
-    private fun handleEnvelope(received: EncryptedMessageEnvelope) {
-        val rawEnv = Passes.unwrap(applicationContext, received) ?: return
-        if (rawEnv.viaInvite) return handleIntro(rawEnv)
+    /** true: gespeichert oder bewusst verworfen. */
+    private fun handleEnvelope(received: EncryptedMessageEnvelope): Boolean {
+        val rawEnv = Passes.unwrap(applicationContext, received) ?: return true
+        if (rawEnv.viaInvite) {
+            handleIntro(rawEnv)
+            return true
+        }
         // Von jemandem, den wir selbst angefragt haben: Seine Annahme kommt gleich, erst danach ist das hier lesbar.
         if (rawEnv.anonymous && waitsForAccept(rawEnv)) {
             if (early.size < 20 && early.none { it.messageId == rawEnv.messageId }) early.add(rawEnv)
-            return
+            return true
         }
-        try {
+        return try {
             openAndApply(rawEnv)
+            true
         } catch (_: OutOfMemoryError) {
-            // Nicht abstürzen. Ohne Bestätigung sendet der Kontakt sie erneut, sie darf dann nicht als doppelt gelten.
+            // Nicht abstürzen. Sie kommt noch einmal und darf dann nicht als doppelt gelten.
             seenMessages.remove("id:${rawEnv.senderId}:${rawEnv.messageId}")
             android.util.Log.e("Empfang", "Speicher zu knapp, Nachricht wird erneut erwartet")
+            false
+        } catch (e: Exception) {
+            seenMessages.remove("id:${rawEnv.senderId}:${rawEnv.messageId}")
+            throw e
         }
     }
 
@@ -888,6 +934,7 @@ class TrivorBackgroundService : Service() {
             val id = de.devteck.aeroxchat.util.Delivery.parseReceipt(decodedText)
             if (contact != null && id != null) {
                 de.devteck.aeroxchat.util.Unacked.remove(applicationContext.filesDir, contact.trivorId, id)
+                de.devteck.aeroxchat.util.Outbox.delivered(applicationContext, contact.trivorId, id)
                 if (!contact.sendsReceipts) LocalStorageManager.saveContacts(
                     applicationContext,
                     existingContacts.map { if (it.trivorId == contact.trivorId) it.copy(sendsReceipts = true) else it }

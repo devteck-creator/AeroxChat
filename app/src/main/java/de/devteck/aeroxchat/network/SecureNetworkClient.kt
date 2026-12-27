@@ -45,15 +45,23 @@ data class EncryptedMessageEnvelope(
      * Lange Aerox-ID der Gegenseite, leer wenn unbekannt. Eingehend: der Absender, wie ihn der Server geprüft hat.
      * Ausgehend: die Adresse, denn bis zum Senden kann der Kontakt schon gelöscht sein.
      */
-    val longId: String = ""
+    val longId: String = "",
+    /** Eingehend: Nummer dieses Exemplars beim Server. Er löscht es erst nach der Bestätigung, siehe Fetched. */
+    val ref: String = ""
 )
+
+/** Die Übertragung wartender Nachrichten ist abgerissen oder passte nicht in den Speicher. Sie liegen noch beim Server. */
+class PollBrokenException(val refs: List<String>, val large: Boolean, val outOfMemory: Boolean, cause: Throwable) : Exception(cause.toString())
 
 class SecureNetworkClient(
     private val baseUrl: String = "https://trivor.devteck.de/api/v1"
 ) {
 
-    private companion object {
-        const val SMALL = 128 * 1024
+    companion object {
+        private const val SMALL = 128 * 1024
+
+        /** Größere Nachrichten gibt der Server beim Abholen einzeln heraus. */
+        const val LARGE_POLL = 1024L * 1024
     }
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -86,13 +94,17 @@ class SecureNetworkClient(
      * Relays an E2E encrypted message envelope to the vServer with automatic 3-attempt retry.
      * [address]: Adresse des Empfängers beim Server, siehe [WireId]. Mit Ausweis ergibt sie sich aus diesem.
      */
-    suspend fun sendMessage(envelope: EncryptedMessageEnvelope, address: String = envelope.recipientId): Result<Boolean> = withContext(Dispatchers.IO) {
+    /** [arrived]: Der Empfänger hat sie inzwischen bestätigt, dann ist kein weiterer Versuch nötig. */
+    suspend fun sendMessage(
+        envelope: EncryptedMessageEnvelope, address: String = envelope.recipientId, arrived: () -> Boolean = { false }
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
         val sealed = de.devteck.aeroxchat.crypto.SealedEnvelope.isSealed(envelope.encryptedPayloadBase64)
         // An eine kurze ID stellt der Server nicht zu. Die Nachricht wartet, bis die lange oder der Schlüssel da ist.
         if (!sealed && !de.devteck.aeroxchat.crypto.AeroxId.isFull(address))
             return@withContext Result.failure(SendFailedException(SendError.OTHER, "lange Aerox-ID fehlt"))
         var lastException: Exception? = null
         for (attempt in 1..3) {
+            if (attempt > 1 && arrived()) return@withContext Result.success(true)
             val viaTor = sealed && Tor.inUse()
             // Ohne Netz hinge der Versuch bis zu einer Minute in Tor und hielte danach alles andere auf.
             if (viaTor && !Tor.hasNetwork()) return@withContext Result.failure(SendFailedException(SendError.OTHER, "kein Netz"))
@@ -150,11 +162,17 @@ class SecureNetworkClient(
 
     /**
      * Polls pending encrypted messages from the vServer for a specific recipient ID.
+     * Der Server gibt sie in Portionen heraus und löscht nur, was [stored] nennt. [smallOnly]: gerade keine großen.
      */
-    suspend fun pollMessages(recipientId: String, passMin: Long = 0L, inviteMin: Long = 0L): Result<List<EncryptedMessageEnvelope>> = withContext(Dispatchers.IO) {
+    suspend fun pollMessages(
+        recipientId: String, passMin: Long = 0L, inviteMin: Long = 0L, stored: List<String> = emptyList(), smallOnly: Boolean = false
+    ): Result<List<EncryptedMessageEnvelope>> = withContext(Dispatchers.IO) {
+        var refs = emptyList<String>()
+        var large = false
         try {
             val request = Request.Builder()
-                .url("$baseUrl/messages/poll?recipientId=${WireId.own(recipientId)}" + (if (passMin > 0L) "&passMin=$passMin" else "") + (if (inviteMin > 0L) "&inviteMin=$inviteMin" else ""))
+                .url("$baseUrl/messages/poll?recipientId=${WireId.own(recipientId)}" + (if (passMin > 0L) "&passMin=$passMin" else "") + (if (inviteMin > 0L) "&inviteMin=$inviteMin" else "") +
+                    "&keep=1" + (if (stored.isEmpty()) "" else "&ack=" + stored.joinToString(".")) + (if (smallOnly) "&small=1" else ""))
                 .get()
                 .header("Accept", "application/json")
                 .header("User-Agent", "AeroxChat-Android/1.2")
@@ -167,6 +185,8 @@ class SecureNetworkClient(
                     return@withContext Result.failure(Exception("HTTP ${response.code}: $errorBody"))
                 }
 
+                refs = response.header("X-Aerox-Refs").orEmpty().split(".").filter { it.isNotBlank() }
+                large = response.body.contentLength() > LARGE_POLL
                 val responseBody = response.body.string()
                 val messages = mutableListOf<EncryptedMessageEnvelope>()
 
@@ -186,7 +206,8 @@ class SecureNetworkClient(
                                 timestamp = msgObj.optLong("timestamp", System.currentTimeMillis()),
                                 msgType = msgObj.optString("msgType", "text"),
                                 durationMs = msgObj.optLong("durationMs", 0L),
-                                longId = WireId.fullOrBlank(msgObj.optString("senderId", ""))
+                                longId = WireId.fullOrBlank(msgObj.optString("senderId", "")),
+                                ref = msgObj.optString("ref", "")
                             )
                         )
                     }
@@ -215,11 +236,11 @@ class SecureNetworkClient(
             }
         } catch (e: Exception) {
             Log.e("SecureNetworkClient", "PollMessages exception: ${e.localizedMessage}", e)
-            Result.failure(e)
+            Result.failure(if (refs.isEmpty()) e else PollBrokenException(refs, large, outOfMemory = false, e))
         } catch (e: OutOfMemoryError) {
-            // Nicht abstürzen: Unbestätigtes sendet der Kontakt von selbst erneut.
+            // Nicht abstürzen: Der Server hebt sie noch auf.
             Log.e("SecureNetworkClient", "PollMessages: Speicher zu knapp")
-            Result.failure(e)
+            Result.failure(PollBrokenException(refs, large, outOfMemory = true, e))
         }
     }
 

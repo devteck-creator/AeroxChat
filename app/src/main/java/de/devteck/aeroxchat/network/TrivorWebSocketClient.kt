@@ -124,13 +124,16 @@ class TrivorWebSocketClient(
                             timestamp = timestamp,
                             msgType = msgType,
                             durationMs = durationMs,
-                            longId = WireId.fullOrBlank(obj.optString("senderId", ""))
+                            longId = WireId.fullOrBlank(obj.optString("senderId", "")),
+                            ref = obj.optString("ref", "")
                         )
                         synchronized(pushed) { pushed[envelope.messageId] = Unit }
                         onMessageReceived(envelope)
                     }
                 } catch (e: Exception) {
                     Log.e("TrivorWebSocket", "Failed to parse incoming WS message: ${e.localizedMessage}")
+                } catch (_: OutOfMemoryError) {
+                    Log.e("TrivorWebSocket", "Speicher zu knapp, die Nachricht wird abgeholt")
                 }
             }
 

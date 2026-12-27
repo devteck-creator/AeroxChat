@@ -44,6 +44,32 @@ class OutboxTest {
         assertEquals("1|G|23", shape(e("1"), e("G", size = 300_000), e("2"), e("3")))
     }
 
+    /** Beim Senden gesperrt: Nur der Status fehlt noch, das Video darf nicht ein zweites Mal hinaus. */
+    @Test
+    fun acceptedMessageWaitsWithoutItsContent() {
+        val env = EncryptedMessageEnvelope("m-1", "A", "B", "x".repeat(500), "", "").let { it.copy(unwrapped = it) }
+        val back = Outbox.fromJson(Outbox.toJson(listOf(Outbox.Entry(env, "B", "m-1", 1L, 1, 2L).asDone(), Outbox.Entry(env, "B", "m-2", 1L, 1, 2L))))
+        assertTrue(back[0].done)
+        assertEquals("", back[0].envelope.encryptedPayloadBase64)
+        assertNull(back[0].envelope.unwrapped)
+        assertEquals("m-1", back[0].messageId)
+        assertFalse(back[1].done)
+        assertEquals(500, back[1].envelope.encryptedPayloadBase64.length)
+    }
+
+    @Test
+    fun confirmationCountsOnlyForThisMessageAndContact() {
+        val a = Outbox.Arrived(max = 2)
+        a.add("AER-B", "m-1")
+        assertTrue(a.has("aer-b", "m-1"))
+        assertFalse(a.has("AER-B", "m-2"))
+        assertFalse(a.has("AER-C", "m-1"))
+        assertFalse(a.has(null, "m-1"))
+        a.add("AER-B", "m-2"); a.add("AER-B", "m-3")
+        assertFalse(a.has("AER-B", "m-1"))
+        assertTrue(a.has("AER-B", "m-3"))
+    }
+
     @Test
     fun messagesExpireAfterOneDay() {
         val now = 10L * 24 * 60 * 60 * 1000

@@ -65,6 +65,12 @@ ein Präfix (`handle_path`), ergänzt der Server es wieder (Konfigurationswert) 
      Ab 2.6.0 ruft die App das nicht mehr auf, den Namen bekommen nur Kontakte.
    - `POST /messages`: Body-`senderId` == `X-Aerox-Id`. `recipientId` muss eine lange ID mit richtigen Prüfziffern sein, sonst `410`.
    - `GET /messages/poll?recipientId=…`: `recipientId` == `X-Aerox-Id`.
+     Ab App 2.8.1 zusätzlich, alles mit unterschrieben:
+     - `keep=1`: Der Server löscht beim Abholen nichts und liefert Portionen (bis 1 MB und 50 Nachrichten, Größere einzeln zuletzt). Jede
+       Nachricht trägt eine zufällige Nummer `ref`, alle stehen auch in der Kopfzeile `X-Aerox-Refs`. Auch über den WebSocket kommt sie mit.
+     - `ack=<ref>.<ref>…`: Diese Nachrichten hat die App gespeichert, der Server löscht sie. Fremde Postfächer erreicht das nicht.
+     - `small=1`: Größere gerade nicht, ihre Übertragung ist eben abgerissen.
+     - Ohne `keep` (bis App 2.8.0) kommt alles auf einmal und ist danach gelöscht, auch wenn es unterwegs verloren geht.
    - `WS /ws/{id}`: `{id}` == `X-Aerox-Id`.
    - Alle weiteren Endpunkte mit einer ID im Pfad oder Body: dieselbe Regel.
 

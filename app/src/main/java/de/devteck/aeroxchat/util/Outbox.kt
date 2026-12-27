@@ -69,8 +69,41 @@ object Outbox {
         val messageId: String?,
         val createdAt: Long,
         val attempts: Int,
-        val nextAttemptAt: Long
-    )
+        val nextAttemptAt: Long,
+        /** Der Server hat sie schon, nur der Status ließ sich gesperrt nicht ändern. Der Inhalt fehlt dann. */
+        val done: Boolean = false
+    ) {
+        fun asDone() = copy(envelope = envelope.copy(encryptedPayloadBase64 = "", unwrapped = null), done = true)
+    }
+
+    /** Seit dem Start vom Empfänger bestätigt: Weitere Versuche sind überflüssig, und „wird gesendet“ wäre falsch. */
+    internal class Arrived(private val max: Int = 500) {
+        private val keys = LinkedHashSet<String>()
+
+        @Synchronized
+        fun add(contactId: String, messageId: String) {
+            keys.add(Delivery.hash(contactId, messageId))
+            while (keys.size > max) keys.remove(keys.first())
+        }
+
+        @Synchronized
+        fun has(contactId: String?, messageId: String?): Boolean =
+            contactId != null && messageId != null && Delivery.hash(contactId, messageId) in keys
+    }
+
+    private val arrived = Arrived()
+
+    /** Der Empfänger hat die Nachricht. Der Absender weiß das manchmal nicht, wenn die Antwort des Servers verloren ging. */
+    fun delivered(context: Context, contactId: String, messageId: String) {
+        arrived.add(contactId, messageId)
+        LocalStorageManager.updateMessageSendStatus(context.applicationContext, contactId, messageId, SendStatus.SENT)
+    }
+
+    /** Eine Bestätigung kann den Status zugleich ändern: Danach darf hier nichts anderes mehr stehen bleiben. */
+    private fun setStatus(app: Context, contactId: String, messageId: String, value: String) {
+        LocalStorageManager.updateMessageSendStatus(app, contactId, messageId, if (arrived.has(contactId, messageId)) SendStatus.SENT else value)
+        if (value != SendStatus.SENT && arrived.has(contactId, messageId)) LocalStorageManager.updateMessageSendStatus(app, contactId, messageId, SendStatus.SENT)
+    }
 
     private fun write(o: JSONObject, env: EncryptedMessageEnvelope) {
         o.put("messageId", env.messageId)
@@ -112,6 +145,7 @@ object Outbox {
                 put("createdAt", e.createdAt)
                 put("attempts", e.attempts)
                 put("nextAttemptAt", e.nextAttemptAt)
+                if (e.done) put("done", true)
             })
         }
         return arr.toString()
@@ -127,7 +161,8 @@ object Outbox {
                 messageId = o.optString("trackedId", "").ifBlank { null },
                 createdAt = o.optLong("createdAt", System.currentTimeMillis()),
                 attempts = o.optInt("attempts", 0),
-                nextAttemptAt = o.optLong("nextAttemptAt", 0L)
+                nextAttemptAt = o.optLong("nextAttemptAt", 0L),
+                done = o.optBoolean("done", false)
             )
         }
     }
@@ -218,18 +253,19 @@ object Outbox {
             val hint = if (!tracked) null else launch {
                 kotlinx.coroutines.delay(SLOW_MS)
                 shown.set(true)
-                try { LocalStorageManager.updateMessageSendStatus(app, contactId!!, messageId!!, SendStatus.PENDING) } catch (_: Exception) {}
+                try { setStatus(app, contactId!!, messageId!!, SendStatus.PENDING) } catch (_: Exception) {}
             }
             try { transmit(app, client, envelope, tracked) } finally { hint?.cancelAndJoin() }
         }
         val error = outcome.error
+        if (error != null && arrived.has(contactId, messageId)) return true // die Bestätigung war schneller als die Antwort des Servers
         if (error == null) {
             if (!shown.get()) return true
             if (!de.devteck.aeroxchat.crypto.Vault.isLocked(app.filesDir)) {
                 LocalStorageManager.updateMessageSendStatus(app, contactId!!, messageId!!, SendStatus.SENT)
                 return true
             }
-            // Inzwischen gesperrt, der Status lässt sich nicht ändern: nach dem Entsperren noch einmal, der Empfänger erkennt Doppelte.
+            // Inzwischen gesperrt, der Status lässt sich nicht ändern: nach dem Entsperren nachtragen.
         }
         if (error == SendError.TOO_LARGE) {
             // Wird nie angenommen, also gar nicht erst einreihen.
@@ -243,12 +279,13 @@ object Outbox {
             val list = load(app)
             // Schon verschlüsselt einreihen: Der Kontakt kann bis zum nächsten Versuch gelöscht sein.
             // Chat-Nachrichten dagegen so, dass sie sich für eine neue Sitzung neu verpacken lassen.
-            list.add(Entry(if (error == null) envelope else outcome.keep, contactId, messageId, now, 1, now + OutboxPolicy.backoffMs(1)))
+            val entry = Entry(if (error == null) envelope else outcome.keep, contactId, messageId, now, 1, now + OutboxPolicy.backoffMs(1))
+            list.add(if (error == null) entry.asDone() else entry)
             save(app, list)
         }
         if (error == null) return true
         if (contactId != null && messageId != null) {
-            LocalStorageManager.updateMessageSendStatus(app, contactId, messageId, SendStatus.pendingFor(error))
+            setStatus(app, contactId, messageId, SendStatus.pendingFor(error))
         }
         return false
     }
@@ -277,7 +314,7 @@ object Outbox {
         }
         // Liegt die Nachricht auf dem Gerät, muss sie während der Übertragung nicht doppelt im Speicher bleiben.
         if (meta != null) prepared = null
-        var result = client.sendMessage(wire, e2ee.address(app, wire))
+        var result = client.sendMessage(wire, e2ee.address(app, wire)) { tracked && arrived.has(envelope.recipientId, envelope.messageId) }
         val rejected = (result.exceptionOrNull() as? SendFailedException)?.error == SendError.PASS_REJECTED
         if (rejected) {
             de.devteck.aeroxchat.crypto.Passes.rejected(app, wire.recipientId, wire.pass)
@@ -344,7 +381,12 @@ object Outbox {
         suspend fun attempt(e: Entry): Entry? {
             val tracked = e.contactId != null && e.messageId != null
             fun status(value: String) {
-                if (tracked) LocalStorageManager.updateMessageSendStatus(app, e.contactId!!, e.messageId!!, value)
+                if (tracked) setStatus(app, e.contactId!!, e.messageId!!, value)
+            }
+            if (e.done || arrived.has(e.contactId, e.messageId)) {
+                if (de.devteck.aeroxchat.crypto.Vault.isLocked(app.filesDir)) return e
+                status(SendStatus.SENT)
+                return null
             }
             if (OutboxPolicy.isExpired(e.createdAt, now)) {
                 status("failed")
@@ -356,8 +398,8 @@ object Outbox {
             if (!force && e.nextAttemptAt > now) return e
             val error = transmit(app, client, e.envelope, tracked = tracked).error
             if (error == SendError.NO_TOR) torDown.set(true)
-            // Während des Sendens gesperrt: Status nicht änderbar. Lieber doppelt senden als falsch anzeigen.
-            if (e.messageId != null && de.devteck.aeroxchat.crypto.Vault.isLocked(app.filesDir)) return e
+            // Während des Sendens gesperrt: Status nicht änderbar. Nach dem Entsperren nachtragen, nicht noch einmal senden.
+            if (e.messageId != null && de.devteck.aeroxchat.crypto.Vault.isLocked(app.filesDir)) return if (error == null) e.asDone() else e
             if (error == null) {
                 status("sent")
                 return null
@@ -367,6 +409,7 @@ object Outbox {
                 return null // nicht behalten: wird nie angenommen
             }
             status(SendStatus.pendingFor(error))
+            if (arrived.has(e.contactId, e.messageId)) return null
             val attempts = OutboxPolicy.nextAttempts(e.attempts, noWay = error == SendError.NO_TOR || !de.devteck.aeroxchat.tor.Tor.hasNetwork())
             return e.copy(attempts = attempts, nextAttemptAt = System.currentTimeMillis() + OutboxPolicy.backoffMs(attempts))
         }
