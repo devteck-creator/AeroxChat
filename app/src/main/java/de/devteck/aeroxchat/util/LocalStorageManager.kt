@@ -765,11 +765,22 @@ object LocalStorageManager {
         }
     }
 
+    /** Für Empfangenes. false: Die Nachricht steht nicht auf dem Gerät, dann erscheint sie auch nicht im Chat. */
     @Synchronized
-    fun saveChatMessage(context: Context, contactTrivorId: String, message: ChatMessage) {
+    fun storeIncoming(context: Context, contactTrivorId: String, message: ChatMessage): Boolean {
+        val before = getChatMessages(context, contactTrivorId)
+        if (saveChatMessage(context, contactTrivorId, message)) return true
+        chatMessagesCache[contactTrivorId] = before
+        notifyChanged()
+        return false
+    }
+
+    /** false: nicht auf dem Gerät gespeichert. */
+    @Synchronized
+    fun saveChatMessage(context: Context, contactTrivorId: String, message: ChatMessage): Boolean {
         val messages = getChatMessages(context, contactTrivorId).toMutableList()
         val index = messages.indexOfFirst { it.id == message.id }
-        if (index == -1) {
+        return if (index == -1) {
             saveChatMessages(context, contactTrivorId, MessageOrder.insert(messages, withExpiry(context, contactTrivorId, message)))
         } else {
             val old = messages[index]
@@ -929,11 +940,11 @@ object LocalStorageManager {
     }
 
     @Synchronized
-    fun saveChatMessages(context: Context, contactTrivorId: String, messages: List<ChatMessage>) {
+    fun saveChatMessages(context: Context, contactTrivorId: String, messages: List<ChatMessage>): Boolean {
         // Gesperrt ist der gelesene Verlauf leer: Speichern würde ihn überschreiben.
-        if (de.devteck.aeroxchat.crypto.Vault.isLocked(context.filesDir)) return
+        if (de.devteck.aeroxchat.crypto.Vault.isLocked(context.filesDir)) return false
         chatMessagesCache[contactTrivorId] = messages
-        try {
+        val saved = try {
             val jsonArray = JSONArray()
             messages.forEach { msg ->
                 val obj = JSONObject().apply {
@@ -960,10 +971,13 @@ object LocalStorageManager {
             }
             val file = File(context.filesDir, getChatFileName(contactTrivorId))
             de.devteck.aeroxchat.crypto.SecureFileStore.writeText(file, jsonArray.toString())
+            true
         } catch (e: Exception) {
             android.util.Log.e("LocalStorage", "Speichern fehlgeschlagen: ${e.javaClass.simpleName}")
+            false
         }
         notifyChanged()
+        return saved
     }
 
     @Synchronized

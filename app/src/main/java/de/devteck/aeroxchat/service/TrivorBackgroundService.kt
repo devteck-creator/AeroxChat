@@ -20,7 +20,9 @@ import de.devteck.aeroxchat.network.EncryptedMessageEnvelope
 import de.devteck.aeroxchat.network.SecureNetworkClient
 import de.devteck.aeroxchat.network.TrivorWebSocketClient
 import de.devteck.aeroxchat.util.LocalStorageManager
+import de.devteck.aeroxchat.util.NotStoredException
 import de.devteck.aeroxchat.util.NotificationHelper
+import de.devteck.aeroxchat.util.SpaceGuard
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
@@ -49,6 +51,9 @@ class TrivorBackgroundService : Service() {
 
     private val fetched by lazy { de.devteck.aeroxchat.util.Fetched(applicationContext.filesDir) }
     private val largeRetry = de.devteck.aeroxchat.util.LargeRetry()
+    /** Speicherplatz: allgemein, und getrennt für große Nachrichten, damit kleine weiter ankommen. */
+    private val space by lazy { SpaceGuard(applicationContext.filesDir) }
+    private val largeSpace by lazy { SpaceGuard(applicationContext.filesDir) }
 
     /** Nachrichten vom WebSocket, die gerade verarbeitet werden. */
     private val working = java.util.concurrent.atomic.AtomicInteger(0)
@@ -208,7 +213,10 @@ class TrivorBackgroundService : Service() {
                 val settled = connected && now - (webSocketClient?.connectedAt ?: 0L) !in 0 until SETTLE_MS
                 val interval = if (settled) POLL_CONNECTED_MS else POLL_OFFLINE_MS
                 // Nicht nebenher abholen: Der Server liefert dieselbe Nachricht auf beiden Wegen, große Medien lägen doppelt im Speicher.
-                if (now - lastPoll >= interval && working.get() == 0) {
+                if (now - lastPoll >= interval && space.waits(android.os.SystemClock.elapsedRealtime())) {
+                    lastPoll = now // Kein Platz: Was jetzt käme, ließe sich nicht speichern.
+                    polledAt = android.os.SystemClock.elapsedRealtime()
+                } else if (now - lastPoll >= interval && working.get() == 0) {
                     val before = lastPoll
                     lastPoll = now
                     try {
@@ -217,7 +225,7 @@ class TrivorBackgroundService : Service() {
                             val stored = fetched.toConfirm()
                             networkClient.pollMessages(
                                 trivorId, Passes.minimum(applicationContext), de.devteck.aeroxchat.crypto.Invites.minimum(applicationContext),
-                                stored, smallOnly = largeRetry.isPaused(android.os.SystemClock.elapsedRealtime())
+                                stored, smallOnly = android.os.SystemClock.elapsedRealtime().let { largeRetry.isPaused(it) || largeSpace.waits(it) }
                             ).onSuccess { envelopes ->
                                 polledAt = android.os.SystemClock.elapsedRealtime()
                                 fetched.confirmed(stored)
@@ -275,14 +283,31 @@ class TrivorBackgroundService : Service() {
     @Synchronized
     private fun receive(env: EncryptedMessageEnvelope): Boolean {
         if (!fetched.begin(env.ref)) return true
+        val size = env.encryptedPayloadBase64.length
         val ok = try {
+            if (!space.enough(size)) throw NotStoredException()
             processEnvelope(env)
+        } catch (e: NotStoredException) {
+            fetched.postponed(env.ref)
+            noSpace(size)
+            return false
         } catch (e: Exception) {
             android.util.Log.e("Empfang", "Nicht gespeichert: ${e.javaClass.simpleName}")
             false
         }
-        if (ok) fetched.finished(env.ref)
+        if (ok) {
+            fetched.finished(env.ref)
+            val again = space.succeeded() or (size > SecureNetworkClient.LARGE_POLL && largeSpace.succeeded())
+            if (again && !largeSpace.isShort) NotificationHelper.hideNoSpace(applicationContext)
+        }
         return ok
+    }
+
+    private fun noSpace(size: Int) {
+        android.util.Log.w("Empfang", "Zu wenig Speicherplatz")
+        // Passt nur diese große nicht, kommen kleine weiter an.
+        (if (size > SecureNetworkClient.LARGE_POLL && space.enough(0)) largeSpace else space).failed(android.os.SystemClock.elapsedRealtime())
+        NotificationHelper.showNoSpace(applicationContext)
     }
 
     private fun pollBroken(e: Throwable) {
@@ -371,7 +396,7 @@ class TrivorBackgroundService : Service() {
             val dir = applicationContext.filesDir
             // Gesperrt, oder noch Älteres im Briefkasten: hinten anstellen, damit die Reihenfolge bleibt.
             if (Vault.isLocked(dir) || !Inbox.isEmpty(dir)) {
-                Inbox.put(dir, rawEnv)
+                try { Inbox.put(dir, rawEnv) } catch (e: java.io.IOException) { throw NotStoredException(e) }
                 if (Vault.isLocked(dir)) notifyWhileLocked(rawEnv)
                 return true
             }
@@ -403,11 +428,17 @@ class TrivorBackgroundService : Service() {
     private fun drainInbox() {
         synchronized(Vault.gate) {
             val dir = applicationContext.filesDir
-            if (Vault.isLocked(dir)) return
-            Inbox.drain(dir) { env ->
-                handleEnvelope(env)
-                true
+            if (Vault.isLocked(dir) || space.waits(android.os.SystemClock.elapsedRealtime())) return
+            try {
+                Inbox.drain(dir) { env ->
+                    handleEnvelope(env)
+                    true
+                }
+            } catch (_: NotStoredException) {
+                noSpace(0) // Der Umschlag bleibt im Briefkasten.
+                return
             }
+            if (space.succeeded() && !largeSpace.isShort) NotificationHelper.hideNoSpace(applicationContext)
         }
     }
 
@@ -983,15 +1014,22 @@ class TrivorBackgroundService : Service() {
                 "audio" -> "Sprachnachricht"
                 else -> actualText
             }
+            var newMedia: java.io.File? = null
             val savedMsgText = when (wire.base) {
                 "image", "video" -> {
                     val ext = if (wire.base == "video") "mp4" else "jpg"
                     val mediaFile = java.io.File(applicationContext.filesDir, "media_${env.messageId}.$ext")
-                    try {
-                        val bytes = java.util.Base64.getDecoder().decode(env.encryptedPayloadBase64)
-                        de.devteck.aeroxchat.crypto.SecureFileStore.writeBytes(mediaFile, bytes)
-                        de.devteck.aeroxchat.crypto.CryptoManager.wipeMemory(bytes)
-                    } catch (_: Exception) {}
+                    val bytes = try { java.util.Base64.getDecoder().decode(env.encryptedPayloadBase64) } catch (_: IllegalArgumentException) { null }
+                    if (bytes != null) {
+                        if (!mediaFile.exists()) newMedia = mediaFile
+                        try {
+                            de.devteck.aeroxchat.crypto.SecureFileStore.writeBytes(mediaFile, bytes)
+                        } catch (e: Exception) {
+                            throw NotStoredException(e)
+                        } finally {
+                            de.devteck.aeroxchat.crypto.CryptoManager.wipeMemory(bytes)
+                        }
+                    }
                     mediaFile.absolutePath
                 }
                 "audio" -> env.encryptedPayloadBase64
@@ -1027,7 +1065,11 @@ class TrivorBackgroundService : Service() {
                 durationMs = env.durationMs,
                 sentAt = env.sentAt
             )
-            LocalStorageManager.saveChatMessage(applicationContext, env.senderId, chatMsg)
+            // Bestätigt wird nur, was wirklich auf dem Gerät steht. Sonst schickt der Absender sie nie wieder.
+            if (!LocalStorageManager.storeIncoming(applicationContext, env.senderId, chatMsg)) {
+                newMedia?.delete()
+                throw NotStoredException()
+            }
             if (rawEnv.messageId.isNotBlank()) {
                 de.devteck.aeroxchat.util.Received.record(applicationContext.filesDir, rawEnv.senderId, rawEnv.messageId)
                 sendReceipt(env.recipientId, env.senderId, env.messageId)

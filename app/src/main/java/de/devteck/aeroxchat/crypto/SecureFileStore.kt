@@ -178,7 +178,12 @@ object SecureFileStore {
     /** Schreibt Bytes unverändert, aber atomar. */
     fun writeAtomically(file: File, bytes: ByteArray) {
         val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeBytes(bytes)
+        try {
+            tmp.writeBytes(bytes)
+        } catch (e: java.io.IOException) {
+            tmp.delete() // Bei vollem Speicher nicht auch noch den Rest belegen.
+            throw e
+        }
         if (!tmp.renameTo(file)) {
             file.delete()
             if (!tmp.renameTo(file)) {

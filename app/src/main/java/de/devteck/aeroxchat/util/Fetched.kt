@@ -33,6 +33,14 @@ class Fetched(private val dir: File) {
         return true
     }
 
+    /** Nicht an der Nachricht gescheitert, sondern am vollen Speicher: Der Versuch zählt nicht. */
+    @Synchronized
+    fun postponed(ref: String) {
+        val n = tries[ref] ?: return
+        if (n > 1) tries[ref] = n - 1 else tries.remove(ref)
+        save()
+    }
+
     /** Verarbeitet und gespeichert. */
     @Synchronized
     fun finished(ref: String) {
