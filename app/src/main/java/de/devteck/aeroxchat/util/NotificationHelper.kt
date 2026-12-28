@@ -59,6 +59,7 @@ object NotificationHelper {
 
     private const val PAUSED_ID = 1002
     private const val SPACE_ID = 1003
+    private const val NO_TOR_ID = 1004
 
     /** Android hat den Empfang beendet und lässt ihn nicht von selbst weiterlaufen. Ohne Hinweis fiele das niemandem auf. */
     fun showPaused(context: Context) {
@@ -107,6 +108,33 @@ object NotificationHelper {
         } catch (_: SecurityException) {
         }
     }
+
+    /** Der Empfang über Tor klappt schon länger nicht. Ohne Ton, denn von selbst geht es meist auch wieder. */
+    fun showNoTor(context: Context) {
+        createNotificationChannel(context)
+        val open = PendingIntent.getActivity(
+            context, NO_TOR_ID, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val text = "Gerade kommen keine Nachrichten an, die App versucht es weiter. Sperrt dein Netz Tor, kannst du den Empfang über Tor in den Einstellungen ausschalten."
+        try {
+            NotificationManagerCompat.from(context).notify(
+                NO_TOR_ID,
+                NotificationCompat.Builder(context, CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.ic_lock_lock)
+                    .setContentTitle("Tor ist nicht erreichbar")
+                    .setContentText(text)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                    .setSilent(true)
+                    .setAutoCancel(true)
+                    .setContentIntent(open)
+                    .build()
+            )
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun hideNoTor(context: Context) = NotificationManagerCompat.from(context).cancel(NO_TOR_ID)
 
     fun hideNoSpace(context: Context) = NotificationManagerCompat.from(context).cancel(SPACE_ID)
 

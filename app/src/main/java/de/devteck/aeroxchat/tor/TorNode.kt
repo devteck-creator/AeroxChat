@@ -47,9 +47,21 @@ internal class NetworkState(online: Boolean) {
 class TorNode : TorService() {
 
     override fun onCreate() {
-        getTorrc(this).apply { parentFile?.mkdirs() }.writeText(CONFIG)
+        val torrc = getTorrc(this).apply { parentFile?.mkdirs() }
+        torrc.writeText(CONFIG)
+        mode().forEach { (key, value) -> torrc.appendText("$key $value\n") }
+        writePercent(0)
         super.onCreate()
         thread(name = "tor-socket") { openSocket() }
+    }
+
+    /**
+     * Beim Empfangen über Tor steht dauernd eine Verbindung. Sie soll ihren Weg behalten, und weniger Füllverkehr soll das Handy
+     * wecken. Sonst gelten die üblichen Werte von Tor.
+     */
+    private fun mode(): Map<String, String> {
+        val receiving = receivingFile(this).exists()
+        return mapOf("ReducedConnectionPadding" to if (receiving) "1" else "0", "MaxCircuitDirtiness" to if (receiving) "1800" else "600")
     }
 
     /** Erst nach dem Start: Mit einem solchen Eintrag in der Startdatei kommt die Bibliothek nicht zurecht. */
@@ -59,8 +71,9 @@ class TorNode : TorService() {
             val control = torControlConnection
             if (control != null && getSocksPort() == 0 && getHttpTunnelPort() == 0) {
                 try {
-                    control.setConf("SOCKSPort", "unix:" + socketFile(this).absolutePath)
+                    control.setConf("SOCKSPort", "unix:" + socketFile(this).absolutePath + " KeepAliveIsolateSOCKSAuth")
                     watchNetwork()
+                    watchStart()
                     return
                 } catch (_: Exception) {
                     break
@@ -69,6 +82,28 @@ class TorNode : TorService() {
             Thread.sleep(50)
         }
         Process.killProcess(Process.myPid()) // Android startet den Dienst neu, solange die App ihn braucht.
+    }
+
+    /** Schreibt für die Anzeige der App auf, wie weit Tor beim Starten ist. Danach gibt es nichts mehr zu tun. */
+    private fun watchStart() {
+        val begin = SystemClock.elapsedRealtime()
+        var last = 0
+        while (last < 100) {
+            val now = try {
+                Regex("PROGRESS=(\\d+)").find(torControlConnection?.getInfo("status/bootstrap-phase").orEmpty())?.groupValues?.get(1)?.toInt()
+            } catch (_: Exception) {
+                return
+            }
+            if (now != null && now != last) {
+                last = now
+                writePercent(now)
+            }
+            Thread.sleep(if (SystemClock.elapsedRealtime() - begin < 120_000L) 400 else 10_000)
+        }
+    }
+
+    private fun writePercent(value: Int) {
+        try { percentFile(this).writeText(value.toString()) } catch (_: java.io.IOException) {}
     }
 
     private val controlThread = Executors.newSingleThreadExecutor()
@@ -125,6 +160,10 @@ class TorNode : TorService() {
      */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_REFRESH) restartNetwork(forget = true)
+        if (intent?.action == ACTION_MODE) {
+            control { mode().forEach { (key, value) -> it.setConf(key, value) } }
+            restartNetwork()
+        }
         if (intent?.action == ACTION_FORGET) control { it.signal("NEWNYM") }
         stopSelf(startId) // Am Leben hält den Dienst nur die Bindung aus [Tor].
         return START_NOT_STICKY
@@ -141,6 +180,7 @@ class TorNode : TorService() {
     companion object {
         const val ACTION_REFRESH = "refresh"
         const val ACTION_FORGET = "forget"
+        const val ACTION_MODE = "mode"
         private const val START_MS = 30_000L
         private const val DIR = "TorService" // von der Bibliothek vorgegeben
 
@@ -148,6 +188,18 @@ class TorNode : TorService() {
             "ClientUseIPv6 1\nDormantCanceledByStartup 1\n"
 
         fun dir(context: Context): File = context.getDir(DIR, Context.MODE_PRIVATE)
+
+        private fun percentFile(context: Context) = File(dir(context), "stand")
+
+        /** Fortschritt beim Starten in Prozent. */
+        fun percent(context: Context): Int = try { percentFile(context).readText().toInt() } catch (_: Exception) { 0 }
+
+        private fun receivingFile(context: Context) = File(dir(context), "empfang")
+
+        /** Sagt dem Tor-Prozess, ob über ihn auch empfangen wird. Die Einstellungen der App kann und soll er nicht lesen. */
+        fun setReceiving(context: Context, on: Boolean) {
+            try { if (on) receivingFile(context).apply { parentFile?.mkdirs() }.createNewFile() else receivingFile(context).delete() } catch (_: java.io.IOException) {}
+        }
 
         fun socketFile(context: Context): File = File(dir(context), "data/socks")
     }

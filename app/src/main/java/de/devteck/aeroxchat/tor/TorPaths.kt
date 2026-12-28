@@ -125,7 +125,7 @@ object TorPaths {
             thread(name = "tor-vorrat-weg", isDaemon = true) {
                 val s = try {
                     Thread.sleep(wait)
-                    if (usable()) connectPath(CONNECT_MS) else null
+                    if (usable()) connectPath(CONNECT_MS).also { Tor.worked() } else null
                 } catch (_: Exception) {
                     null
                 }

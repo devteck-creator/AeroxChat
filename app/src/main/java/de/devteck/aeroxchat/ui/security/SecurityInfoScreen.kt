@@ -194,7 +194,7 @@ fun SecurityInfoScreen(
                 icon = Icons.Default.Dns,
                 title = "Nur verschlüsselte Verbindung (HTTPS)",
                 subtitle = "Unverschlüsselter Datenverkehr ist verboten",
-                description = "Direkte Verbindungen zum Server laufen über HTTPS und WSS, das Senden über Tor ist bis zum Server durch Tor verschlüsselt. Für HTTPS und WSS ist in der App festgelegt, über welche Zertifikatswurzeln (Let's Encrypt) der Server erreicht werden darf (Pinning)."
+                description = "Direkte Verbindungen zum Server laufen über HTTPS und WSS, Verbindungen über Tor sind bis zum Server durch Tor verschlüsselt. Für HTTPS und WSS ist in der App festgelegt, über welche Zertifikatswurzeln (Let's Encrypt) der Server erreicht werden darf (Pinning)."
             )
 
             SecurityFeatureCard(
@@ -216,6 +216,13 @@ fun SecurityInfoScreen(
                 title = "Senden über Tor",
                 subtitle = "Der Server sieht dabei deine IP-Adresse nicht",
                 description = "Nachrichten mit verborgenem Absender gehen über das Tor-Netz zum Server, jede auf einem eigenen Weg über mehrere unabhängige Stationen. So kann der Server sie nicht über die IP-Adresse deiner angemeldeten Verbindung zuordnen. Ist Tor nicht erreichbar, wartet die Nachricht. Ohne Tor sendet die App nur, wenn du zustimmst oder Tor in den Einstellungen ausschaltest. Tor läuft getrennt von der App und ihren Schlüsseln."
+            )
+
+            SecurityFeatureCard(
+                icon = Icons.Default.Shield,
+                title = "Empfangen über Tor",
+                subtitle = "Ab Werk aus, einschaltbar in den Einstellungen",
+                description = "Schaltest du es ein (Einstellungen, Tor), laufen auch Anmelden und Empfangen über das Tor-Netz. Dann sieht der Server deine IP-Adresse nur noch, wenn du einer Nachricht das Senden ohne Tor erlaubst. Deine Aerox-ID und wann du verbunden bist, sieht er weiterhin. Verborgene Nachrichten nehmen einen anderen Weg durch Tor als deine angemeldete Verbindung. Ist Tor nicht erreichbar, kommt nichts an, bis es wieder geht. Von selbst verbindet sich die App nie direkt."
             )
 
             SecurityFeatureCard(
@@ -259,7 +266,7 @@ fun SecurityInfoScreen(
                 icon = Icons.Default.Speed,
                 title = "Angaben zum Server",
                 subtitle = "Vom Betreiber, in der App nicht prüfbar",
-                description = "Der Betreiber gibt an, dass der Server keine Nachrichten dauerhaft speichert und keine IP-Adressen protokolliert. Die App kann das nicht überprüfen. Dem Server sind Empfänger, Zeitpunkt und ungefähre Größe jeder Nachricht bekannt, bei Kontakten mit älteren Versionen auch der Absender. Fügst du jemanden über eine eingetippte ID oder einen alten QR-Code hinzu, sieht er auch das, die App fragt dich vorher. Bei Anfragen über einen aktuellen QR-Code oder eine geteilte Einladung sieht er nur, dass jemand angefragt wird, nicht von wem. War ein Kontakt lange nicht erreichbar, fragt die App selten offen nach neuen Schlüsseln. Beim Empfangen und Anmelden sieht er technisch deine IP-Adresse, beim verborgenen Senden über Tor nicht. Aus Zeitpunkten könnte ein manipulierter Server trotzdem manchmal erraten, wer geschrieben hat, besonders solange nur wenige Leute AeroxChat nutzen. Dein Internetanbieter kann erkennen, dass dein Handy Tor nutzt."
+                description = "Der Betreiber gibt an, dass der Server keine Nachrichten dauerhaft speichert und keine IP-Adressen protokolliert. Die App kann das nicht überprüfen. Dem Server sind Empfänger, Zeitpunkt und ungefähre Größe jeder Nachricht bekannt, bei Kontakten mit älteren Versionen auch der Absender. Fügst du jemanden über eine eingetippte ID oder einen alten QR-Code hinzu, sieht er auch das, die App fragt dich vorher. Bei Anfragen über einen aktuellen QR-Code oder eine geteilte Einladung sieht er nur, dass jemand angefragt wird, nicht von wem. War ein Kontakt lange nicht erreichbar, fragt die App selten offen nach neuen Schlüsseln. Beim Empfangen und Anmelden sieht er technisch deine IP-Adresse, außer du schaltest den Empfang über Tor ein. Beim verborgenen Senden über Tor sieht er sie nicht. Aus Zeitpunkten könnte ein manipulierter Server trotzdem manchmal erraten, wer geschrieben hat, besonders solange nur wenige Leute AeroxChat nutzen. Dein Internetanbieter kann erkennen, dass dein Handy Tor nutzt."
             )
 
 

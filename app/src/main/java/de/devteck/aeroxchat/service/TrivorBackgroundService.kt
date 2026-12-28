@@ -90,6 +90,8 @@ class TrivorBackgroundService : Service() {
         /** So lange nach dem Verbinden wird öfter abgeholt: Der Server trägt eine alte Verbindung erst spät aus. */
         private const val SETTLE_MS = 90_000L
         private const val TICK_MS = 3_000L
+        /** So lange darf der Empfang über Tor ausfallen, bevor ein Hinweis erscheint. */
+        private const val TOR_DOWN_MS = 3 * 60_000L
         /** So lange bleibt das Handy nach einer Nachricht wach, damit auch die Empfangsbestätigung hinausgeht. */
         private const val RECEIVE_MS = 30_000L
 
@@ -97,7 +99,8 @@ class TrivorBackgroundService : Service() {
         private var current: TrivorBackgroundService? = null
 
         /** Prüft die Verbindung des laufenden Dienstes. false: Er läuft nicht. */
-        fun check(): Boolean = current?.checkConnection() != null
+        /** [renew]: Verbindung in jedem Fall neu aufbauen, zum Beispiel weil sie jetzt über Tor laufen soll. */
+        fun check(renew: Boolean = false): Boolean = current?.checkConnection(renew) != null
     }
 
     private val wakeLock by lazy {
@@ -131,20 +134,21 @@ class TrivorBackgroundService : Service() {
     private var polledAt = 0L
 
     /** Vom Alarm geweckt: abholen und eine Verbindung ersetzen, die im Schlaf abgerissen sein kann. */
-    private fun checkConnection() {
+    private fun checkConnection(renew: Boolean) {
         if ((getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).activeNetwork == null) return
-        val until = stayAwake(Wake.CHECK_MS)
+        val checkMs = if (de.devteck.aeroxchat.tor.Receive.viaTor) 2 * Wake.CHECK_MS else Wake.CHECK_MS // Über Tor dauert der Aufbau länger.
+        val until = stayAwake(checkMs)
         serviceScope.launch {
             val start = android.os.SystemClock.elapsedRealtime()
             val ws = webSocketClient
-            val stale = Wake.isStale(Wake.asleepMs(), asleepWhenConnected)
+            val stale = renew || Wake.isStale(Wake.asleepMs(), asleepWhenConnected)
             if (stale) networkClient.networkBack() // Auch das Abholen soll nicht an einer toten Verbindung hängen.
             if (ws != null) {
                 if (!ws.isConnected) ws.reconnect() else if (stale) ws.renew()
             }
             pollNow.trySend(Unit)
             outboxNow.trySend(Unit)
-            withTimeoutOrNull(Wake.CHECK_MS) {
+            withTimeoutOrNull(checkMs) {
                 do delay(300) while (polledAt < start || webSocketClient?.isConnected != true || working.get() > 0)
             }
             maySleep(until)
@@ -242,6 +246,7 @@ class TrivorBackgroundService : Service() {
                         } while (more && isActive)
                     } catch (_: Exception) {}
                 }
+                watchTor()
                 // Wartet höchstens 3 s, wird aber sofort geweckt, wenn der WebSocket sich verbindet.
                 withTimeoutOrNull(TICK_MS) { pollNow.receive() }?.let { lastPoll = 0L }
             }
@@ -315,6 +320,21 @@ class TrivorBackgroundService : Service() {
         if (e.large || e.outOfMemory) largeRetry.failed(android.os.SystemClock.elapsedRealtime())
         // Passt nie in den Speicher: nach einigen Versuchen aufgeben, der Kontakt sendet sie viel später noch einmal.
         if (e.outOfMemory) e.refs.forEach { fetched.begin(it) }
+    }
+
+    /** Seit wann der Empfang über Tor trotz Netz nicht klappt, 0 = er klappt. Zählt nur, solange das Handy wach ist. */
+    private var torDownSince = 0L
+    private var torDownShown = false
+
+    /** Es gibt kein Ausweichen auf den direkten Weg. Klappt Tor länger nicht, muss der Nutzer das erfahren. */
+    private fun watchTor() {
+        val now = android.os.SystemClock.uptimeMillis()
+        val down = de.devteck.aeroxchat.tor.Receive.viaTor && webSocketClient?.isConnected != true && de.devteck.aeroxchat.tor.Tor.hasNetwork()
+        if (!down) torDownSince = 0L else if (torDownSince == 0L) torDownSince = now
+        val show = down && now - torDownSince >= TOR_DOWN_MS
+        if (show == torDownShown) return
+        torDownShown = show
+        if (show) NotificationHelper.showNoTor(applicationContext) else NotificationHelper.hideNoTor(applicationContext)
     }
 
     @Volatile
@@ -1123,6 +1143,8 @@ class TrivorBackgroundService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         current = null
+        de.devteck.aeroxchat.tor.Receive.connected = false
+        NotificationHelper.hideNoTor(applicationContext)
         synchronized(wakeLock) { try { if (wakeLock.isHeld) wakeLock.release() } catch (_: Exception) {} }
         networkCallback?.let {
             try {

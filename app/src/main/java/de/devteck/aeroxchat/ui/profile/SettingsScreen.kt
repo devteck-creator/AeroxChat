@@ -131,12 +131,11 @@ fun SettingsScreen(
             onDismissRequest = { confirmTorOff = false },
             containerColor = AppSurface,
             title = { Text("Tor ausschalten?") },
-            text = { Text("Beim Senden sieht der Server dann deine IP-Adresse. Ein manipulierter Server könnte daran erraten, von wem eine Nachricht kommt. Der Inhalt bleibt Ende-zu-Ende verschlüsselt.\n\nSinnvoll ist das nur, wenn dein Netz Tor dauerhaft sperrt.") },
+            text = { Text("Beim Senden sieht der Server dann deine IP-Adresse. Ein manipulierter Server könnte daran erraten, von wem eine Nachricht kommt. Der Inhalt bleibt Ende-zu-Ende verschlüsselt." + (if (s.receiveViaTor) " Auch der Empfang läuft dann nicht mehr über Tor." else "") + "\n\nSinnvoll ist das nur, wenn dein Netz Tor dauerhaft sperrt.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmTorOff = false
-                    AppSettings.update(context) { it.copy(sendViaTor = false) }
-                    de.devteck.aeroxchat.tor.Tor.stop()
+                    changeTor(context) { it.withSendViaTor(false) }
                 }) { Text("Ausschalten", color = AppError) }
             },
             dismissButton = { TextButton(onClick = { confirmTorOff = false }) { Text("Abbrechen", color = AppAccent) } }
@@ -220,7 +219,11 @@ fun SettingsScreen(
                     checked = s.hideNotificationNames,
                     onChange = { on -> AppSettings.update(context) { it.copy(hideNotificationNames = on) } }
                 )
-                RowDivider()
+            }
+
+            // ---- Tor ----
+            GroupLabel("TOR")
+            GroupCard {
                 SwitchRow(
                     icon = Icons.Default.VpnLock,
                     title = "Über Tor senden",
@@ -228,11 +231,14 @@ fun SettingsScreen(
                     checked = s.sendViaTor,
                     onChange = { on ->
                         if (on) {
-                            AppSettings.update(context) { it.copy(sendViaTor = true) }
-                            de.devteck.aeroxchat.tor.Tor.start(context)
+                            changeTor(context) { it.withSendViaTor(true) }
                         } else confirmTorOff = true
                     }
                 )
+                RowDivider()
+                ReceiveViaTorRow()
+                RowDivider()
+                de.devteck.aeroxchat.ui.tor.TorStatusRow()
             }
 
             // ---- Empfang ----
@@ -343,6 +349,52 @@ private fun BatteryRow() {
             }
         }
     )
+}
+
+/** Stellt Tor um. Eine bestehende Verbindung wechselt sofort auf den neuen Weg. */
+internal fun changeTor(context: android.content.Context, change: (AppSettings.Values) -> AppSettings.Values) {
+    val before = AppSettings.values.receiveViaTor
+    AppSettings.update(context, change)
+    val now = AppSettings.values
+    if (now.sendViaTor) de.devteck.aeroxchat.tor.Tor.start(context) else de.devteck.aeroxchat.tor.Tor.stop()
+    if (now.receiveViaTor == before) return
+    de.devteck.aeroxchat.tor.Tor.modeChanged()
+    de.devteck.aeroxchat.service.TrivorBackgroundService.check(renew = true)
+}
+
+@Composable
+private fun ReceiveViaTorRow() {
+    val context = LocalContext.current
+    val on = AppSettings.values.receiveViaTor
+    var confirm by remember { mutableStateOf(false) }
+    SwitchRow(
+        icon = Icons.Default.VpnLock,
+        title = "Über Tor empfangen",
+        subtitle = "Der Server sieht auch beim Empfangen deine IP-Adresse nicht. Schaltet das Senden über Tor mit ein.",
+        checked = on,
+        onChange = { confirm = true }
+    )
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            containerColor = AppSurface,
+            title = { Text(if (on) "Empfang über Tor ausschalten?" else "Über Tor empfangen?", color = AppOnBackground) },
+            text = {
+                Text(
+                    if (on) "Der Server sieht deine IP-Adresse dann wieder, solange die App verbunden ist. Deine Nachrichten bleiben Ende-zu-Ende verschlüsselt."
+                    else "Der Server sieht deine IP-Adresse dann weder beim Senden noch beim Empfangen. Deine Aerox-ID und wann du verbunden bist, sieht er weiterhin.\n\nNachrichten kommen etwas später an, nach einem Netzwechsel kann es länger dauern. Der Akku kann schneller leer werden. Sperrt dein Netz Tor, kommt nichts an, bis du das Netz wechselst oder den Schalter ausschaltest. Von selbst verbindet sich die App dann nie direkt.",
+                    color = AppTextMuted
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = false
+                    changeTor(context) { it.withReceiveViaTor(!on) }
+                }) { Text(if (on) "Ausschalten" else "Einschalten", color = if (on) AppError else AppAccent) }
+            },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Abbrechen", color = AppTextMuted) } }
+        )
+    }
 }
 
 /** Schalter für den starken Schutz: Chats lassen sich nur nach Entsperren mit der Handy-Sperre lesen. */

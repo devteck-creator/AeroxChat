@@ -18,6 +18,30 @@ import java.io.IOException
 /** Tor hat keine Verbindung zum Server zustande gebracht. Es wurde nichts gesendet. */
 class TorUnavailableException(message: String, /** Ein zweiter Weg klappt vielleicht sofort. */ val retry: Boolean = false) : IOException(message)
 
+/**
+ * Abstand zwischen zwei Eingriffen. Er verdoppelt sich, solange nichts klappt: Wer Tor zu oft neu ansetzen lässt, bricht jedes Mal
+ * die Suche nach dem Server ab, und sie wird nie fertig. Ohne Android-Klassen, per Unit-Test geprüft.
+ */
+internal class GrowingGap(private val firstMs: Long, private val maxMs: Long) {
+    private var gap = firstMs
+    private var last = Long.MIN_VALUE / 2
+
+    @Synchronized
+    fun due(now: Long): Boolean {
+        if (now - last < gap) return false
+        gap = if (last < 0) firstMs else minOf(gap * 2, maxMs)
+        last = now
+        return true
+    }
+
+    /** Ein anderer Eingriff hatte dieselbe Wirkung. */
+    @Synchronized
+    fun touch(now: Long) { last = now }
+
+    @Synchronized
+    fun reset() { gap = firstMs }
+}
+
 /** Startet und beendet den Tor-Prozess und öffnet Verbindungen zu ihm. */
 object Tor {
     /** So lange darf nach der Rückfrage direkt gesendet werden. */
@@ -39,12 +63,14 @@ object Tor {
     fun start(context: Context) {
         val c = context.applicationContext
         app = c
-        if (connection != null || !AppSettings.values.sendViaTor) return
+        if (connection != null || !(AppSettings.values.sendViaTor || Receive.viaTor)) return
         val conn = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, service: IBinder?) {}
-            override fun onServiceDisconnected(name: ComponentName?) {}
+            override fun onServiceDisconnected(name: ComponentName?) { restartWatch() } // Android startet den Prozess neu.
         }
+        TorNode.setReceiving(c, Receive.viaTor)
         startedAt = SystemClock.elapsedRealtime()
+        restartWatch()
         connection = conn
         try {
             if (!c.bindService(Intent(c, TorNode::class.java), conn, Context.BIND_AUTO_CREATE)) stop()
@@ -90,28 +116,71 @@ object Tor {
         if (hasNetwork()) refresh()
     }
 
-    private var refreshedAt = 0L
+    private val refreshes = GrowingGap(RESTART_GAP_MS, 5 * RESTART_GAP_MS)
+    private val forgets = GrowingGap(FORGET_GAP_MS, 90_000L)
+
+    /** Ein Weg zum Server steht. */
+    internal fun worked() {
+        refreshes.reset()
+        forgets.reset()
+        pathWatch.done(SystemClock.elapsedRealtime())
+    }
+
+    /** Wie lange der erste Weg zum Server braucht, seit Tor zuletzt neu angesetzt hat. */
+    private val pathWatch = Stopwatch()
+
+    private fun restartWatch() {
+        val now = SystemClock.elapsedRealtime()
+        pathWatch.begin(now)
+        if (!Receive.connected) Receive.watch.begin(now)
+    }
+
+    /** Für die Anzeige. Liest eine kleine Datei. */
+    fun progress(): TorProgress {
+        val c = app
+        val receiving = Receive.viaTor
+        if (c == null || !(AppSettings.values.sendViaTor || receiving)) return TorProgress(TorProgress.Phase.OFF)
+        if (!hasNetwork()) return TorProgress(TorProgress.Phase.NO_NETWORK, receiving = receiving)
+        val watch = if (receiving) Receive.watch else pathWatch
+        val seconds = watch.seconds(SystemClock.elapsedRealtime())
+        if (watch.isDone()) return TorProgress(TorProgress.Phase.READY, 100, seconds, receiving)
+        val percent = TorNode.percent(c)
+        return TorProgress(if (percent < 100) TorProgress.Phase.STARTING else TorProgress.Phase.CONNECTING, percent, seconds, receiving)
+    }
 
     /** Lässt Tor neu ansetzen: Es hält sonst minutenlang an Wegen fest, die nicht mehr gehen. */
     @Synchronized
     private fun refresh() {
         val c = app ?: return
         val now = SystemClock.elapsedRealtime()
-        if (connection == null || now - maxOf(startedAt, refreshedAt) < RESTART_GAP_MS) return
-        refreshedAt = now
+        if (connection == null || now - startedAt < RESTART_GAP_MS || !refreshes.due(now)) return
+        forgets.touch(now)
+        pathWatch.begin(now)
         try { c.startService(Intent(c, TorNode::class.java).setAction(TorNode.ACTION_REFRESH)) } catch (_: Exception) {}
         TorPaths.drop()
     }
 
-    private var forgotAt = -FORGET_GAP_MS
+    /** Der Empfang kommt trotz Netz nicht zustande. */
+    internal fun receiveFailed() { if (hasNetwork()) refresh() }
+
+    /** Der Empfang wurde umgestellt: Tor liest seine Einstellung neu und beginnt mit frischen Verbindungen. */
+    fun modeChanged() {
+        val c = app ?: return
+        Receive.reset()
+        Receive.connected = false // Die bisherige Verbindung läuft noch auf dem alten Weg und zählt nicht mehr.
+        if (connection == null) return
+        restartWatch()
+        TorNode.setReceiving(c, Receive.viaTor)
+        try { c.startService(Intent(c, TorNode::class.java).setAction(TorNode.ACTION_MODE)) } catch (_: Exception) {}
+        TorPaths.drop()
+    }
 
     /** Ein Weg zum Server braucht zu lange. */
     @Synchronized
     internal fun slow() {
         val c = app ?: return
         val now = SystemClock.elapsedRealtime()
-        if (connection == null || now - forgotAt < FORGET_GAP_MS || !hasNetwork()) return
-        forgotAt = now
+        if (connection == null || !hasNetwork() || !forgets.due(now)) return
         try { c.startService(Intent(c, TorNode::class.java).setAction(TorNode.ACTION_FORGET)) } catch (_: Exception) {}
     }
 
@@ -119,7 +188,10 @@ object Tor {
     @Synchronized
     fun networkBack() {
         failedAt = -PAUSE_MS
-        refreshedAt = SystemClock.elapsedRealtime()
+        refreshes.reset()
+        forgets.reset()
+        restartWatch()
+        refreshes.touch(SystemClock.elapsedRealtime())
         TorPaths.drop()
     }
 

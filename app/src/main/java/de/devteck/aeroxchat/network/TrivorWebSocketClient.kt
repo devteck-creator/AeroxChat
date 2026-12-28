@@ -61,6 +61,13 @@ class TrivorWebSocketClient(
         .readTimeout(0, TimeUnit.MILLISECONDS) // Keep connection open
         .build()
 
+    private val torClient: OkHttpClient by lazy {
+        de.devteck.aeroxchat.tor.Receive.client(
+            // Auf die Antwort beim Anmelden nicht ewig warten: Ein Weg kann hängen, der nächste klappt meist. Steht die Verbindung, prüft sie der Ping.
+            OkHttpClient.Builder().pingInterval(30, TimeUnit.SECONDS).addInterceptor(SigningInterceptor()).readTimeout(20, TimeUnit.SECONDS)
+        ).build()
+    }
+
     private var webSocket: WebSocket? = null
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var isRunning = false
@@ -88,19 +95,25 @@ class TrivorWebSocketClient(
     }
 
     private suspend fun connect() = suspendCancellableCoroutine { continuation ->
-        val wsUrl = "wss://trivor.devteck.de/ws/${WireId.own(trivorId)}" +
+        val tor = de.devteck.aeroxchat.tor.Receive.viaTor
+        val opened = java.util.concurrent.atomic.AtomicBoolean(false)
+        val wsUrl = (if (tor) de.devteck.aeroxchat.tor.Receive.WS else "wss://trivor.devteck.de/ws/") + WireId.own(trivorId) +
             listOf("passMin" to passMin(), "inviteMin" to inviteMin()).filter { it.second > 0L }.joinToString("&") { "${it.first}=${it.second}" }.let { if (it.isEmpty()) "" else "?$it" }
         val request = Request.Builder()
             .url(wsUrl)
             .header("User-Agent", "AeroxChat-Android/1.2")
             .build()
 
-        webSocket = client.newWebSocket(request, object : WebSocketListener() {
+        val call = (if (tor) torClient else client).newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 Log.d("TrivorWebSocket", "WebSocket connected successfully for $trivorId")
+                opened.set(true)
+                // Während des Verbindens umgestellt: Diese Verbindung läuft auf dem falschen Weg.
+                if (tor != de.devteck.aeroxchat.tor.Receive.viaTor) return webSocket.cancel()
                 reconnectAttempt = 0 // Reset backoff on successful connection
                 connectedAt = System.currentTimeMillis()
                 isConnected = true
+                de.devteck.aeroxchat.tor.Receive.connected = true
                 onConnected(renewing.also { renewing = false })
             }
 
@@ -151,9 +164,16 @@ class TrivorWebSocketClient(
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 lost()
                 Log.e("TrivorWebSocket", "WebSocket failure: ${t.localizedMessage}")
+                if (tor && !opened.get()) de.devteck.aeroxchat.tor.Tor.receiveFailed()
                 if (continuation.isActive) continuation.resumeWith(Result.success(Unit))
             }
         })
+        webSocket = call
+        // Ein Weg kann nach dem Aufbau hängen bleiben, bevor der Server antwortet.
+        if (tor) scope.launch {
+            delay(de.devteck.aeroxchat.tor.Receive.OPEN_MS)
+            if (!opened.get()) call.cancel()
+        }
 
         continuation.invokeOnCancellation {
             webSocket?.close(1000, "Cancelled")
@@ -164,6 +184,7 @@ class TrivorWebSocketClient(
     private fun lost() {
         val was = isConnected
         isConnected = false
+        de.devteck.aeroxchat.tor.Receive.connected = false
         if (!was) renewing = false // Auch die neue Verbindung kommt nicht zustande: Es war doch ein Abriss.
         else if (!renewing) onLost()
     }

@@ -85,9 +85,21 @@ class SecureNetworkClient(
         }
     }.build()
 
+    /** Dieselben Anfragen über Tor. Nie beides für dieselbe Anfrage, und kein Ausweichen auf den direkten Weg. */
+    private val torClient: OkHttpClient by lazy {
+        de.devteck.aeroxchat.tor.Receive.client(
+            OkHttpClient.Builder().readTimeout(60, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).addInterceptor(SigningInterceptor())
+        ).build()
+    }
+
+    private val receiveViaTor get() = de.devteck.aeroxchat.tor.Receive.viaTor
+    private fun client(tor: Boolean) = if (tor) torClient else okHttpClient
+    private fun base(tor: Boolean) = if (tor) Onion.API else baseUrl
+
     /** Ungenutzte Verbindungen aus dem alten Netz wegwerfen: Die nächste Anfrage hinge sonst bis zum Zeitablauf daran. */
     fun networkBack() {
         okHttpClient.connectionPool.evictAll()
+        if (receiveViaTor) torClient.connectionPool.evictAll()
     }
 
     /**
@@ -106,6 +118,7 @@ class SecureNetworkClient(
         for (attempt in 1..3) {
             if (attempt > 1 && arrived()) return@withContext Result.success(true)
             val viaTor = sealed && Tor.inUse()
+            val signedViaTor = !sealed && receiveViaTor
             // Ohne Netz hinge der Versuch bis zu einer Minute in Tor und hielte danach alles andere auf.
             if (viaTor && !Tor.hasNetwork()) return@withContext Result.failure(SendFailedException(SendError.OTHER, "kein Netz"))
             try {
@@ -122,7 +135,7 @@ class SecureNetworkClient(
                 }.toString()
 
                 val request = Request.Builder()
-                    .url(if (viaTor) "${Onion.API}/deliver" else if (sealed) "$baseUrl/deliver" else "$baseUrl/messages")
+                    .url(if (viaTor) "${Onion.API}/deliver" else if (sealed) "$baseUrl/deliver" else "${base(signedViaTor)}/messages")
                     .post(MessageBody(fields, envelope.encryptedPayloadBase64))
                     .header("Content-Type", "application/json")
                     .header("User-Agent", "AeroxChat-Android/1.2")
@@ -130,7 +143,7 @@ class SecureNetworkClient(
                     .build()
 
                 // Ohne Absenderangabe nie über die angemeldete Verbindung: Daran wäre der Absender zu erkennen.
-                (if (viaTor) AnonymousClient.viaTor(second = attempt > 1, small = envelope.encryptedPayloadBase64.length <= SMALL) else if (sealed) AnonymousClient.fresh() else okHttpClient).newCall(request).execute().use { response ->
+                (if (viaTor) AnonymousClient.viaTor(second = attempt > 1, small = envelope.encryptedPayloadBase64.length <= SMALL) else if (sealed) AnonymousClient.fresh() else client(signedViaTor)).newCall(request).execute().use { response ->
                     if (response.isSuccessful) {
                         return@withContext Result.success(true)
                     } else {
@@ -169,16 +182,17 @@ class SecureNetworkClient(
     ): Result<List<EncryptedMessageEnvelope>> = withContext(Dispatchers.IO) {
         var refs = emptyList<String>()
         var large = false
+        val tor = receiveViaTor
         try {
             val request = Request.Builder()
-                .url("$baseUrl/messages/poll?recipientId=${WireId.own(recipientId)}" + (if (passMin > 0L) "&passMin=$passMin" else "") + (if (inviteMin > 0L) "&inviteMin=$inviteMin" else "") +
+                .url("${base(tor)}/messages/poll?recipientId=${WireId.own(recipientId)}" + (if (passMin > 0L) "&passMin=$passMin" else "") + (if (inviteMin > 0L) "&inviteMin=$inviteMin" else "") +
                     "&keep=1" + (if (stored.isEmpty()) "" else "&ack=" + stored.joinToString(".")) + (if (smallOnly) "&small=1" else ""))
                 .get()
                 .header("Accept", "application/json")
                 .header("User-Agent", "AeroxChat-Android/1.2")
                 .build()
 
-            okHttpClient.newCall(request).execute().use { response ->
+            client(tor).newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     val errorBody = response.body.string()
                     Log.e("SecureNetworkClient", "PollMessages failed HTTP ${response.code}: $errorBody")
@@ -254,13 +268,13 @@ class SecureNetworkClient(
     suspend fun checkForUpdate(): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
         try {
             val request = Request.Builder()
-                .url("$baseUrl/version")
+                .url("${base(receiveViaTor)}/version")
                 .get()
                 .header("Accept", "application/json")
                 .header("User-Agent", "AeroxChat-Android/1.2")
                 .build()
 
-            okHttpClient.newCall(request).execute().use { response ->
+            client(receiveViaTor).newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     return@withContext Result.success(null)
                 }

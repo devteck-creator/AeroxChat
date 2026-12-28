@@ -237,6 +237,7 @@ fun ContactsScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
+            de.devteck.aeroxchat.ui.tor.TorStrip()
             TextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },

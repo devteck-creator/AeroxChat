@@ -20,11 +20,16 @@ object AppSettings {
         val hideNotificationNames: Boolean = false,
         /** Verborgene Nachrichten gehen über Tor hinaus, der Server sieht die IP-Adresse dabei nicht. */
         val sendViaTor: Boolean = true,
+        /** Auch Empfangen und Anmelden laufen über Tor. Setzt [sendViaTor] voraus, sonst zeigte das Senden die IP-Adresse doch. */
+        val receiveViaTor: Boolean = false,
         /** Die Frage nach der Ausnahme vom Akku-Sparen erscheint nur einmal von selbst. */
         val batteryAsked: Boolean = false,
         /** Darstellung: 0 = wie das System, 1 = hell, 2 = dunkel. */
         val themeMode: Int = THEME_DARK
-    )
+    ) {
+        fun withSendViaTor(on: Boolean) = copy(sendViaTor = on, receiveViaTor = receiveViaTor && on)
+        fun withReceiveViaTor(on: Boolean) = copy(sendViaTor = sendViaTor || on, receiveViaTor = on)
+    }
 
     const val THEME_SYSTEM = 0
     const val THEME_LIGHT = 1
@@ -62,6 +67,7 @@ object AppSettings {
         put("lockDelayMs", v.lockDelayMs)
         put("hideNotificationNames", v.hideNotificationNames)
         put("sendViaTor", v.sendViaTor)
+        put("receiveViaTor", v.receiveViaTor)
         put("batteryAsked", v.batteryAsked)
         put("themeMode", v.themeMode)
     }.toString()
@@ -74,7 +80,8 @@ object AppSettings {
             screenshotProtection = o.optBoolean("screenshotProtection", true),
             lockDelayMs = if (delay in LOCK_DELAY_OPTIONS) delay else DEFAULT_LOCK_DELAY_MS,
             hideNotificationNames = o.optBoolean("hideNotificationNames", false),
-            sendViaTor = o.optBoolean("sendViaTor", true),
+            sendViaTor = o.optBoolean("sendViaTor", true) || o.optBoolean("receiveViaTor", false),
+            receiveViaTor = o.optBoolean("receiveViaTor", false),
             batteryAsked = o.optBoolean("batteryAsked", false),
             themeMode = o.optInt("themeMode", THEME_DARK).let { if (it in THEME_SYSTEM..THEME_DARK) it else THEME_DARK }
         )
@@ -90,7 +97,8 @@ object AppSettings {
         values = try {
             if (f.exists()) fromJson(SecureFileStore.readText(f)) else Values()
         } catch (_: Exception) {
-            Values()
+            // Unlesbar: Ob der Empfang über Tor eingeschaltet war, ist unbekannt. Im Zweifel nie von selbst direkt verbinden.
+            Values(receiveViaTor = true)
         }
         de.devteck.aeroxchat.security.AppLockState.relockAfterMs = values.lockDelayMs
     }

@@ -138,4 +138,4 @@ dort die Prüfung direkt im Endpunkt vor `accept()` aufrufen.
 - Die kurze ID hat nur 48 Bit. Mit viel Rechenleistung lässt sich ein zweiter Schlüssel mit derselben ID finden. Als Adresse nimmt der Server
   sie deshalb nicht mehr an, siehe `long-id.md`.
 - Dieses Verfahren regelt nur die Anmeldung. Die Inhalte sind davon unabhängig Ende-zu-Ende-verschlüsselt (Double Ratchet mit PQXDH über libsignal).
-- Bei angemeldeten Anfragen sieht der Server IP-Adresse, ID und Zeitpunkt. Was beim Senden verborgen bleibt, steht in `sealed-sender.md`.
+- Bei angemeldeten Anfragen sieht der Server IP-Adresse, ID und Zeitpunkt. Mit „Über Tor empfangen“ (ab 2.9.0) sieht er die IP-Adresse nicht. Was beim Senden verborgen bleibt, steht in `sealed-sender.md`.

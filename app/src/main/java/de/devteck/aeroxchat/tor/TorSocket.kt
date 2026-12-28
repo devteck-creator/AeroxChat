@@ -92,12 +92,12 @@ internal object TorRace {
 }
 
 /** Neuer eigener Weg durch Tor zum Server. [opened] bekommt die Verbindung vor dem Aufbau, damit sie sich abbrechen lässt. */
-internal fun connectPath(connectMs: Int, opened: (LocalSocket) -> Unit = {}): LocalSocket {
+internal fun connectPath(connectMs: Int, user: ByteArray = ByteArray(16).also { SecureRandom().nextBytes(it) }, opened: (LocalSocket) -> Unit = {}): LocalSocket {
     val s = Tor.open()
     try {
         opened(s)
         s.soTimeout = connectMs
-        Socks5.connect(s.inputStream, s.outputStream, Onion.HOST, Onion.PORT, ByteArray(16).also { SecureRandom().nextBytes(it) })
+        Socks5.connect(s.inputStream, s.outputStream, Onion.HOST, Onion.PORT, user)
         return s
     } catch (e: TorUnavailableException) {
         shut(s)
@@ -116,7 +116,8 @@ internal fun shut(s: LocalSocket) {
 }
 
 /** Verbindung über Tor zum Onion-Dienst des Servers. Ein anderes Ziel ist nicht vorgesehen. */
-internal class TorSocket(private val connectMs: Int) : Socket() {
+internal class TorSocket(private val connectMs: Int, private val receive: Boolean = false) : Socket() {
+    private val paths = java.util.concurrent.atomic.AtomicInteger()
     private var socket: LocalSocket? = null
     private val opening = ArrayList<LocalSocket>()
 
@@ -128,12 +129,15 @@ internal class TorSocket(private val connectMs: Int) : Socket() {
 
     override fun connect(endpoint: SocketAddress?, timeout: Int) {
         try {
-            val s = TorPaths.take() ?: TorRace.first(TorRace.STARTS_MS, connectMs.toLong(), ::shut, Tor::slow) { path() }
+            // Der Vorrat ist für verborgene Nachrichten da.
+            val s = (if (receive) null else TorPaths.take())
+                ?: TorRace.first(TorRace.STARTS_MS, connectMs.toLong(), ::shut, if (receive) ({}) else Tor::slow) { path() }.also { Tor.worked() }
             val late = synchronized(this) {
                 socket = s
                 opening.filter { it !== s }.also { opening.clear() }
             }
             late.forEach(::shut)
+            if (receive) Receive.won(s)
             if (closed) {
                 close()
                 throw SocketException("geschlossen")
@@ -150,7 +154,13 @@ internal class TorSocket(private val connectMs: Int) : Socket() {
     }
 
     /** Ein eigener Weg zum Server. */
-    private fun path(): LocalSocket = connectPath(connectMs) { s ->
+    private fun path(): LocalSocket {
+        if (!receive) return connectPath(connectMs) { opened(it) }
+        val user = Receive.userFor(first = paths.getAndIncrement() == 0)
+        return connectPath(connectMs, user) { Receive.opening(it, user); opened(it) }
+    }
+
+    private fun opened(s: LocalSocket) {
         val wanted = synchronized(this) { (!closed && socket == null).also { if (it) opening.add(s) } }
         if (!wanted) throw SocketException("geschlossen")
     }

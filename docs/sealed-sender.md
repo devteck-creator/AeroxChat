@@ -112,7 +112,8 @@ anderen offenen Steuernachrichten werden verworfen. Ist etwas nicht lesbar, ersc
 ## Grenzen
 
 - **IP-Adresse:** Beim verborgenen Senden über Tor (ab 2.4.0) sieht der Server sie nicht. Beim Empfangen, Anmelden und bei offenen
-  Nachrichten sieht er sie weiterhin. Bis 2.3.0 oder ohne Tor kann ein manipulierter Server beides vergleichen und den Absender oft erraten.
+  Nachrichten sieht er sie weiterhin, außer „Über Tor empfangen“ ist an (ab 2.9.0, ab Werk aus). Dann läuft auch das über Tor. Aerox-ID
+  und Verbindungszeiten sieht er in jedem Fall. Bis 2.3.0 oder ohne Tor kann ein manipulierter Server beides vergleichen und den Absender oft erraten.
 - **Wenige Nutzer:** Tor verbirgt, woher eine Nachricht kommt, nicht wann. Sind nur wenige Handys verbunden, lässt sich aus Zeitpunkten raten.
 - **Tor ist erkennbar:** Der Internetanbieter sieht, dass das Handy Tor nutzt. Manche Netze sperren es.
 - **Kontaktaufnahme:** Ohne gültige Einladung laufen Anfrage, Annahme, erster Schlüsselaustausch und die Verteilung des ersten Ausweises

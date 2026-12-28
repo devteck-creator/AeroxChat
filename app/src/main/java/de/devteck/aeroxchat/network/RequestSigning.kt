@@ -114,7 +114,7 @@ class SigningInterceptor : Interceptor {
             val nonce = RequestSigner.newNonce()
             val canonical = RequestSigner.canonicalString(
                 method = original.method,
-                host = original.url.host,
+                host = if (original.url.host == de.devteck.aeroxchat.tor.Onion.HOST) de.devteck.aeroxchat.tor.Receive.SIGN_HOST else original.url.host,
                 encodedPath = path,
                 encodedQuery = original.url.encodedQuery ?: "",
                 timestampMs = ts,
