@@ -118,6 +118,7 @@ fun SettingsScreen(
     val uiState by viewModel.uiState.collectAsState()
     val s = AppSettings.values
     var confirmTorOff by remember { mutableStateOf(false) }
+    var confirmLogout by remember { mutableStateOf(false) }
     val hasPin = remember(pinTick) { LocalStorageManager.hasAppPin(context) }
     val versionName = remember {
         try {
@@ -139,6 +140,30 @@ fun SettingsScreen(
                 }) { Text("Ausschalten", color = AppError) }
             },
             dismissButton = { TextButton(onClick = { confirmTorOff = false }) { Text("Abbrechen", color = AppAccent) } }
+        )
+    }
+
+    if (confirmLogout) {
+        AlertDialog(
+            onDismissRequest = { confirmLogout = false },
+            containerColor = AppSurface,
+            title = { Text("Abmelden?") },
+            text = {
+                Column {
+                    Text("Danach kommst du nur mit deinem Anmeldeschlüssel wieder an deine Chats, auch nach einem Neustart. Speichere ihn vorher außerhalb von AeroxChat. Nachrichten kommen weiter an.\n\nGegen fremde Blicke schützt die App-PIN besser: Den Anmeldeschlüssel können deine Kontakte aus deinem öffentlichen Schlüssel berechnen.")
+                    TextButton(onClick = {
+                        viewModel.copyLoginCodeToClipboard(context)
+                        Toast.makeText(context, "Anmeldeschlüssel kopiert!", Toast.LENGTH_SHORT).show()
+                    }) { Text("Anmeldeschlüssel kopieren", color = AppAccent) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmLogout = false
+                    onLogout()
+                }) { Text("Abmelden", color = AppError) }
+            },
+            dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("Abbrechen", color = AppAccent) } }
         )
     }
 
@@ -297,7 +322,7 @@ fun SettingsScreen(
                     icon = Icons.AutoMirrored.Filled.Logout,
                     title = "Abmelden",
                     subtitle = "Danach brauchst du deinen Anmeldeschlüssel.",
-                    onClick = onLogout
+                    onClick = { confirmLogout = true }
                 )
             }
 

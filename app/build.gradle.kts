@@ -14,8 +14,8 @@ android {
         applicationId = "de.devteck.aeroxchat"
         minSdk = 26
         targetSdk = 37
-        versionCode = 40
-        versionName = "2.9.0"
+        versionCode = 41
+        versionName = "2.9.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

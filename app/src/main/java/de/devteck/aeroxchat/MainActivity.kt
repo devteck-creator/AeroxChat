@@ -18,6 +18,8 @@ import de.devteck.aeroxchat.security.SecurityManager
 import de.devteck.aeroxchat.ui.auth.AuthScreen
 import de.devteck.aeroxchat.ui.lock.AppLockScreen
 import de.devteck.aeroxchat.ui.main.MainScreen
+import de.devteck.aeroxchat.ui.main.RootScreen
+import de.devteck.aeroxchat.ui.main.StartScreen
 import de.devteck.aeroxchat.ui.onboarding.OnboardingViewModel
 import de.devteck.aeroxchat.ui.theme.*
 import de.devteck.aeroxchat.util.LocalStorageManager
@@ -190,13 +192,13 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    val rootState = remember(isUnlocked, hasPin, uiState.isLoggedIn, vaultLocked) {
-                        when {
-                            !isUnlocked && hasPin -> "lock"
-                            vaultLocked -> "vault"
-                            !uiState.isLoggedIn -> "auth"
-                            else -> "main"
-                        }
+                    val rootState = remember(isUnlocked, hasPin, uiState.isLoggedIn, uiState.isChecked, vaultLocked) {
+                        RootScreen.of(
+                            locked = !isUnlocked && hasPin,
+                            vaultLocked = vaultLocked,
+                            checked = uiState.isChecked,
+                            loggedIn = uiState.isLoggedIn
+                        )
                     }
 
                     AnimatedContent(
@@ -208,7 +210,7 @@ class MainActivity : ComponentActivity() {
                         label = "RootTransition"
                     ) { state ->
                         when (state) {
-                            "lock" -> {
+                            RootScreen.LOCK -> {
                                 AppLockScreen(
                                     pinLength = LocalStorageManager.getAppPinLength(context),
                                     verifyPin = { LocalStorageManager.verifyAppPin(context, it) },
@@ -217,14 +219,15 @@ class MainActivity : ComponentActivity() {
                                     onEmergency = { de.devteck.aeroxchat.util.EmergencyWipe.wipeAndClose(this@MainActivity) }
                                 )
                             }
-                            "vault" -> de.devteck.aeroxchat.ui.lock.VaultLockScreen(onChanged = { vaultTick++ })
-                            "auth" -> {
+                            RootScreen.VAULT -> de.devteck.aeroxchat.ui.lock.VaultLockScreen(onChanged = { vaultTick++ })
+                            RootScreen.START -> StartScreen()
+                            RootScreen.AUTH -> {
                                 AuthScreen(
                                     viewModel = viewModel,
                                     onLoginSuccess = {}
                                 )
                             }
-                            else -> {
+                            RootScreen.MAIN -> {
                                 MainScreen(viewModel = viewModel)
                             }
                         }

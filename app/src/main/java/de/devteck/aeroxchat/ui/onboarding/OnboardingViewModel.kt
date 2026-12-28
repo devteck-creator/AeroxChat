@@ -35,10 +35,15 @@ data class OnboardingUiState(
     val isLoading: Boolean = false,
     val isRegistered: Boolean = false,
     val isLoggedIn: Boolean = false,
+    /** Schon nachgesehen, ob es eine Identität gibt? Bis dahin zeigt die App keine Anmeldeseite. */
+    val isChecked: Boolean = false,
     val errorMessage: String? = null
 ) {
     /** Die lange Aerox-ID, wie sie angezeigt und kopiert wird. */
     val shownId: String get() = de.devteck.aeroxchat.crypto.AeroxId.full(publicKeyBase64).ifBlank { trivorId }
+
+    /** Abgemeldet, aber das Profil liegt noch auf dem Handy: hinein geht es nur mit dem Anmeldeschlüssel. */
+    val isLoggedOut: Boolean get() = isRegistered && !isLoggedIn
 }
 
 class OnboardingViewModel(application: Application) : AndroidViewModel(application) {
@@ -51,6 +56,12 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
     init {
         checkExistingIdentity()
     }
+
+    /** Bleibt über einen Neustart der App erhalten, sonst wäre Abmelden nach dem nächsten Start wirkungslos. */
+    private var loggedOut: Boolean
+        get() = prefs.getBoolean(KEY_LOGGED_OUT, false)
+        @android.annotation.SuppressLint("ApplySharedPref") // sofort schreiben, die App kann gleich danach beendet werden
+        set(value) { prefs.edit().putBoolean(KEY_LOGGED_OUT, value).commit() }
 
     /**
      * Checks if an identity already exists in KeyStore and loads saved profile data.
@@ -65,12 +76,12 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
                 if (keyPair != null) {
                     val savedName = prefs.getString("display_name", "Trivor User") ?: "Trivor User"
                     val savedImageUri = prefs.getString("profile_image_uri", null)
-                    setupIdentity(keyPair, savedName, savedImageUri, isLoggedInState = true)
+                    setupIdentity(keyPair, savedName, savedImageUri, isLoggedInState = !loggedOut)
                 } else {
-                    _uiState.update { it.copy(isLoading = false, isRegistered = false, isLoggedIn = false) }
+                    _uiState.update { it.copy(isLoading = false, isRegistered = false, isLoggedIn = false, isChecked = true) }
                 }
             } catch (e: Exception) {
-                _uiState.update { it.copy(isLoading = false, errorMessage = e.localizedMessage) }
+                _uiState.update { it.copy(isLoading = false, errorMessage = e.localizedMessage, isChecked = true) }
             }
         }
     }
@@ -83,6 +94,12 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {
+                // Sonst käme man nach dem Abmelden ohne Anmeldeschlüssel wieder in das alte Profil.
+                if (loggedOut && withContext(Dispatchers.IO) { CryptoManager.getKeyPair(context) } != null) {
+                    _uiState.update { it.copy(isLoading = false, errorMessage = "Auf diesem Handy gibt es schon ein Profil.") }
+                    onResult(false)
+                    return@launch
+                }
                 val keyPair = withContext(Dispatchers.IO) {
                     CryptoManager.getOrCreateKeyPair(context)
                 }
@@ -115,6 +132,7 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
                 prefs.edit {
                     putString("display_name", finalName)
                     putString("profile_image_uri", savedImagePath)
+                    remove(KEY_LOGGED_OUT)
                 }
 
                 setupIdentity(keyPair, finalName, savedImagePath, isLoggedInState = true, isRegisteredState = true)
@@ -147,6 +165,7 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
                     if (inputCode.trim().uppercase() == expectedCode) {
                         val savedName = prefs.getString("display_name", "Trivor User") ?: "Trivor User"
                         val savedImageUri = prefs.getString("profile_image_uri", null)
+                        loggedOut = false
                         setupIdentity(keyPair, savedName, savedImageUri, isLoggedInState = true, isRegisteredState = true)
                         // Sitzungsstart wird bei einer erneuten Anmeldung nicht mehr zurückgesetzt,
                         // sonst gingen zwischenzeitlich eingetroffene Nachrichten verloren.
@@ -189,7 +208,8 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
                 profileImageUri = imageUri,
                 isLoading = false,
                 isRegistered = isRegisteredState,
-                isLoggedIn = isLoggedInState
+                isLoggedIn = isLoggedInState,
+                isChecked = true
             )
         }
     }
@@ -272,12 +292,14 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
                 LocalStorageManager.setSessionStartTime(getApplication(), System.currentTimeMillis())
             }
             prefs.edit { clear() }
-            _uiState.update { OnboardingUiState(isLoading = false, isRegistered = false, isLoggedIn = false) }
+            _uiState.update { OnboardingUiState(isLoading = false, isRegistered = false, isLoggedIn = false, isChecked = true) }
         }
     }
 
+    /** Meldet ab, bis der Anmeldeschlüssel eingegeben wird. Nachrichten kommen weiter an. */
     fun logout() {
-        _uiState.update { it.copy(isLoggedIn = false) }
+        loggedOut = true
+        _uiState.update { it.copy(isLoggedIn = false, errorMessage = null) }
     }
 
     fun copyIdToClipboard(context: Context) {
@@ -364,5 +386,9 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
                 }
             } catch (_: Exception) {}
         }
+    }
+
+    private companion object {
+        const val KEY_LOGGED_OUT = "logged_out"
     }
 }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -42,6 +43,7 @@ import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -70,6 +72,59 @@ import de.devteck.aeroxchat.ui.theme.AppAccent
 import de.devteck.aeroxchat.ui.theme.AppSurface
 import de.devteck.aeroxchat.ui.theme.AppSurfaceVariant
 import de.devteck.aeroxchat.ui.theme.AppTextMuted
+
+/** Statt der Registrierung, solange noch ein abgemeldetes Profil auf dem Handy liegt. */
+@Composable
+private fun ExistingProfileCard(onDelete: () -> Unit) {
+    var confirm by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            containerColor = AppSurface,
+            title = { Text("Altes Profil löschen?", fontWeight = FontWeight.Bold) },
+            text = { Text("Deine Aerox-ID, alle Chats und alle Kontakte auf diesem Handy werden endgültig gelöscht. Das lässt sich nicht rückgängig machen.", color = AppTextMuted) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = false
+                    deleting = true
+                    onDelete()
+                }) { Text("Endgültig löschen", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Abbrechen", color = AppAccent) } }
+        )
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = AppSurface),
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "Hier gibt es schon ein Profil",
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Melde dich mit deinem Anmeldeschlüssel an. Hast du ihn nicht mehr, kannst du das alte Profil löschen und danach ein neues erstellen.",
+                fontSize = 13.sp,
+                color = AppTextMuted,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(20.dp))
+            TextButton(onClick = { confirm = true }, enabled = !deleting) {
+                Text(if (deleting) "Wird gelöscht …" else "Altes Profil löschen", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -123,7 +178,8 @@ fun AuthScreen(
                 .padding(paddingValues),
             contentAlignment = Alignment.Center
         ) {
-            if (uiState.isLoading) {
+            // Angemeldet blendet die Seite schon aus: Das Formular soll dabei nicht noch einmal aufblitzen.
+            if (uiState.isLoading || uiState.isLoggedIn) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
@@ -263,6 +319,8 @@ fun AuthScreen(
                                 }
                             }
                         }
+                    } else if (uiState.isLoggedOut) {
+                        ExistingProfileCard(onDelete = { viewModel.regenerateIdentity() })
                     } else {
                         // --- REGISTER VIEW ---
                         Card(
