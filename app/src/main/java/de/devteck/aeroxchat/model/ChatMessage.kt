@@ -15,7 +15,7 @@ data class ChatMessage(
     val replyToMessageId: String? = null,
     val msgType: String = "text", // "text", "audio", "image", or "video"
     val durationMs: Long = 0L,
-    /** "sent" (Standard), "pending" (wird erneut versucht) oder "failed" (nicht zugestellt). */
+    /** "sent" (Standard), "delivered" (liegt beim Empfänger), "pending" (wird erneut versucht) oder "failed" (nicht zugestellt). */
     val sendStatus: String = "sent",
     /** Zeitpunkt, an dem die Nachricht gelöscht wird (0 = nie). */
     val expiresAt: Long = 0L,

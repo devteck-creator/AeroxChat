@@ -47,7 +47,7 @@ object OutboxPolicy {
 object Outbox {
 
     private const val FILE_NAME = "trivor_outbox.json"
-    private const val SLOW_MS = 2_500L
+    const val SLOW_MS = 2_500L
     private const val LARGE = 256 * 1024
 
     /** Weckt den Hintergrunddienst: Wartendes kann jetzt hinaus, auch wenn es noch nicht wieder an der Reihe wäre. */
@@ -96,13 +96,13 @@ object Outbox {
     /** Der Empfänger hat die Nachricht. Der Absender weiß das manchmal nicht, wenn die Antwort des Servers verloren ging. */
     fun delivered(context: Context, contactId: String, messageId: String) {
         arrived.add(contactId, messageId)
-        LocalStorageManager.updateMessageSendStatus(context.applicationContext, contactId, messageId, SendStatus.SENT)
+        LocalStorageManager.updateMessageSendStatus(context.applicationContext, contactId, messageId, SendStatus.DELIVERED)
     }
 
     /** Eine Bestätigung kann den Status zugleich ändern: Danach darf hier nichts anderes mehr stehen bleiben. */
     private fun setStatus(app: Context, contactId: String, messageId: String, value: String) {
-        LocalStorageManager.updateMessageSendStatus(app, contactId, messageId, if (arrived.has(contactId, messageId)) SendStatus.SENT else value)
-        if (value != SendStatus.SENT && arrived.has(contactId, messageId)) LocalStorageManager.updateMessageSendStatus(app, contactId, messageId, SendStatus.SENT)
+        LocalStorageManager.updateMessageSendStatus(app, contactId, messageId, if (arrived.has(contactId, messageId)) SendStatus.DELIVERED else value)
+        if (arrived.has(contactId, messageId)) LocalStorageManager.updateMessageSendStatus(app, contactId, messageId, SendStatus.DELIVERED)
     }
 
     private fun write(o: JSONObject, env: EncryptedMessageEnvelope) {

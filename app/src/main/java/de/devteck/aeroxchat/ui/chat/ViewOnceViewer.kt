@@ -45,7 +45,8 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import de.devteck.aeroxchat.crypto.CryptoManager
 import de.devteck.aeroxchat.model.ChatMessage
 import de.devteck.aeroxchat.ui.theme.AppAccent
-import de.devteck.aeroxchat.ui.theme.AppSurfaceVariant
+import de.devteck.aeroxchat.ui.theme.AppMetaMine
+import de.devteck.aeroxchat.ui.theme.AppMetaOther
 import de.devteck.aeroxchat.ui.theme.AppTextMuted
 import de.devteck.aeroxchat.util.LocalStorageManager
 import de.devteck.aeroxchat.util.ViewOnce
@@ -57,26 +58,25 @@ import java.io.File
 @Composable
 fun ViewOnceBubble(message: ChatMessage, onOpen: () -> Unit) {
     val openable = ViewOnce.canOpen(message.isFromMe, message.viewOnce, message.viewed, message.isDeleted)
+    val color = if (openable) AppAccent else if (message.isFromMe) AppMetaMine else AppMetaOther
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .width(220.dp)
             .clip12()
-            .background(AppSurfaceVariant)
-            .border(1.dp, if (openable) AppAccent else AppTextMuted.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
             .then(if (openable) Modifier.clickable(onClick = onOpen) else Modifier)
-            .padding(horizontal = 14.dp, vertical = 14.dp)
+            .padding(vertical = 4.dp)
     ) {
         Icon(
             imageVector = if (message.viewed) Icons.Default.VisibilityOff else Icons.Default.Visibility,
             contentDescription = null,
-            tint = if (openable) AppAccent else AppTextMuted,
-            modifier = Modifier.size(22.dp)
+            tint = color,
+            modifier = Modifier.clip(androidx.compose.foundation.shape.CircleShape).background(color.copy(alpha = 0.16f)).padding(9.dp).size(20.dp)
         )
         Text(
             text = ViewOnce.label(message.msgType, message.isFromMe, message.viewed),
-            fontSize = 14.sp,
-            color = if (openable) AppAccent else AppTextMuted,
+            fontSize = 15.sp,
+            lineHeight = 20.sp,
+            color = color,
             modifier = Modifier.padding(start = 10.dp)
         )
     }

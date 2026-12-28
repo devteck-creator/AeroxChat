@@ -85,6 +85,7 @@ fun MainScreen(
     val uiState by viewModel.uiState.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    val chatListState = androidx.compose.foundation.lazy.rememberLazyListState()
     var selectedContact by remember { mutableStateOf<Contact?>(null) }
     // Aus der Suche über alle Chats: Nachricht, zu der der Chat springt, und der Suchbegriff
     var jumpMessageId by remember { mutableStateOf<String?>(null) }
@@ -258,6 +259,7 @@ fun MainScreen(
                     when (tab) {
                         0 -> ContactsScreen(
                             viewModel = viewModel,
+                            listState = chatListState,
                             onContactClick = { clickedContact ->
                                 if (!clickedContact.isPending) {
                                     jumpMessageId = null

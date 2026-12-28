@@ -42,7 +42,7 @@ import androidx.core.content.FileProvider
 import de.devteck.aeroxchat.crypto.CryptoManager
 import de.devteck.aeroxchat.model.ChatMessage
 import de.devteck.aeroxchat.ui.theme.AppAccent
-import de.devteck.aeroxchat.ui.theme.AppBackground
+import de.devteck.aeroxchat.ui.theme.AppAccentFill
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -54,7 +54,9 @@ import kotlin.time.Duration.Companion.milliseconds
 @Composable
 fun VideoMessageBubble(
     message: ChatMessage,
-    onPlayVideo: (File) -> Unit
+    maxWidth: androidx.compose.ui.unit.Dp,
+    onPlayVideo: (File) -> Unit,
+    onLongPress: () -> Unit
 ) {
     val context = LocalContext.current
     var videoFile by remember(message.id) { mutableStateOf<File?>(null) }
@@ -101,69 +103,25 @@ fun VideoMessageBubble(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .size(240.dp, 160.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(AppBackground)
-            .clickable {
-                videoFile?.let { file ->
-                    onPlayVideo(file)
-                } ?: run {
-                    if (!isDecoding) {
-                        Toast.makeText(context, "Fehler beim Laden des Videos", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        if (thumbnail != null) {
-            Image(
-                bitmap = thumbnail!!.asImageBitmap(),
-                contentDescription = "Video-Vorschau",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.35f))
-            )
+    val ratio = (thumbnail?.let { it.width.toFloat() / it.height.coerceAtLeast(1) } ?: 1.4f).coerceIn(0.62f, 1.9f)
+    MediaFrame(message, maxWidth, ratio, onLongPress, onClick = {
+        val file = videoFile
+        if (file != null) onPlayVideo(file)
+        else if (!isDecoding) Toast.makeText(context, "Fehler beim Laden des Videos", Toast.LENGTH_SHORT).show()
+    }) {
+        thumbnail?.let {
+            Image(bitmap = it.asImageBitmap(), contentDescription = "Video-Vorschau", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
-
-        if (isDecoding) {
-            CircularProgressIndicator(color = AppAccent, modifier = Modifier.size(28.dp))
-        } else {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = Color.Black.copy(alpha = 0.6f),
-                modifier = Modifier.size(54.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = "Video abspielen",
-                        tint = Color.White,
-                        modifier = Modifier.size(34.dp)
-                    )
-                }
-            }
-        }
-
-        durationText?.let { dur ->
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = Color.Black.copy(alpha = 0.7f),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(8.dp)
-            ) {
+        if (isDecoding) CircularProgressIndicator(color = AppAccentFill, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
+        else Box(
+            modifier = Modifier.size(54.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color.Black.copy(alpha = 0.55f)),
+            contentAlignment = Alignment.Center
+        ) { Icon(Icons.Default.PlayArrow, contentDescription = "Video abspielen", tint = Color.White, modifier = Modifier.size(34.dp)) }
+        durationText?.let {
+            Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.TopStart) {
                 Text(
-                    text = dur,
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                    text = it, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.clip(RoundedCornerShape(9.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 7.dp, vertical = 2.dp)
                 )
             }
         }

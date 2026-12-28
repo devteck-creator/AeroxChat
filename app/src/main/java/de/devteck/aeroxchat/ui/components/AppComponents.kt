@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
@@ -57,7 +58,9 @@ fun AppAvatar(
     name: String,
     avatarPath: String?,
     size: Dp = 48.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Bestimmt die Farbe ohne Profilbild. Mit der Aerox-ID bleibt sie gleich, wenn sich der Name ändert. */
+    colorKey: String = name
 ) {
     val bitmap = remember(avatarPath, avatarPath?.let { File(it).lastModified() }) {
         avatarPath?.let { path ->
@@ -67,8 +70,8 @@ fun AppAvatar(
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(12.dp))
-            .background(AppAccentContainer),
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(avatarColor(colorKey)),
         contentAlignment = Alignment.Center
     ) {
         if (bitmap != null) {
@@ -81,10 +84,31 @@ fun AppAvatar(
         } else {
             Text(
                 text = name.trim().take(1).uppercase().ifBlank { "?" },
-                color = AppAccent,
-                fontWeight = FontWeight.Bold,
-                fontSize = (size.value * 0.4f).sp
+                color = Color.White,
+                fontWeight = FontWeight.Medium,
+                fontSize = (size.value * 0.42f).sp
             )
+        }
+    }
+}
+
+fun avatarColor(key: String): Color =
+    de.devteck.aeroxchat.ui.theme.AvatarColors[Math.floorMod(key.trim().lowercase().hashCode(), de.devteck.aeroxchat.ui.theme.AvatarColors.size)]
+
+/** Eine Zeile in einem Menü, das von unten kommt. */
+@Composable
+fun SheetAction(icon: ImageVector, text: String, tint: Color = MaterialTheme.colorScheme.onSurface, detail: String? = null, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 24.dp, vertical = 14.dp)
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
+        Column(modifier = Modifier.padding(start = 20.dp)) {
+            Text(text, style = MaterialTheme.typography.bodyLarge, color = tint)
+            if (detail != null) Text(detail, style = MaterialTheme.typography.bodyMedium, color = AppTextMuted)
         }
     }
 }

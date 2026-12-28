@@ -63,4 +63,26 @@ class ContrastTest {
         assertAA("Text auf rotem Knopf", AppOnAccent, AppError)
         assertAA("Warnorange auf Hintergrund", AppWarning, AppBackground)
     }
+
+    /** Blasen, Uhrzeit, Häkchen und Zitate im Chat, dunkel und hell. */
+    @Test
+    fun chatColorsInBothModes() {
+        try {
+            for (dark in listOf(true, false)) {
+                ThemeState.dark = dark
+                val m = if (dark) "dunkel" else "hell"
+                for ((n, bubble, meta) in listOf(Triple("eigene", AppBubbleMine, AppMetaMine), Triple("fremde", AppBubbleOther, AppMetaOther))) {
+                    assertAA("$m, Text auf $n", AppOnSurface, bubble)
+                    assertAA("$m, Uhrzeit auf $n", meta, bubble)
+                    assertAA("$m, Akzent auf $n", AppAccent, bubble)
+                }
+                assertAA("$m, Fehler auf eigene", AppErrorOnMine, AppBubbleMine)
+                assertAA("$m, Datum", AppTextMuted, AppSurface)
+                assertAA("$m, Vorschau in der Liste", AppTextMuted, AppBackground)
+            }
+        } finally {
+            ThemeState.dark = true
+        }
+        AvatarColors.forEachIndexed { i, c -> assertAA("Buchstabe auf Farbe $i", Color.White, c) }
+    }
 }

@@ -442,6 +442,19 @@ object LocalStorageManager {
             }
     }
 
+    /**
+     * Art einer empfangenen Nachricht. Text kommt immer als Base64 an und sieht ab etwa 300 Zeichen aus wie eine
+     * Aufnahme. Deshalb gilt hier die Angabe des Absenders (sie ist mitverschlüsselt), geraten wird nicht.
+     */
+    fun receivedType(wireType: String, payload: String): String =
+        if (wireType == "text") "text" else detectMessageType(wireType, payload)
+
+    /** Lange, lückenlose Base64-Daten. Ein langer Link oder eine Liste ohne Leerzeichen ist Text. */
+    fun looksLikeBase64Data(text: String, minLength: Int): Boolean {
+        if (text.length <= minLength) return false
+        return text.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '+' || it == '/' || it == '=' || it == '\n' || it == '\r' }
+    }
+
     fun detectMessageType(msgType: String, text: String): String {
         val clean = text.trim()
         if (isControlMessage(clean)) return "text"
@@ -469,7 +482,7 @@ object LocalStorageManager {
             return "audio"
         }
 
-        if (clean.length > 400 && !clean.contains(" ") && !clean.startsWith("{")) {
+        if (looksLikeBase64Data(clean, 400)) {
             try {
                 val head = android.util.Base64.decode(clean.take(64), android.util.Base64.NO_WRAP)
                 if (head.size >= 8) {
@@ -565,12 +578,13 @@ object LocalStorageManager {
         }
     }
 
-    /** Setzt den Sendestatus einer eigenen Nachricht ("sent", "pending" oder "failed"). */
+    /** Setzt den Sendestatus einer eigenen Nachricht ("sent", "delivered", "pending" oder "failed"). */
     @Synchronized
     fun updateMessageSendStatus(context: Context, contactTrivorId: String, messageId: String, status: String) {
         val messages = getChatMessages(context, contactTrivorId).toMutableList()
         val index = messages.indexOfFirst { it.id == messageId }
-        if (index != -1 && messages[index].sendStatus != status) {
+        // „Zugestellt“ ist endgültig: Eine späte Antwort des Servers ändert daran nichts mehr.
+        if (index != -1 && messages[index].sendStatus != status && messages[index].sendStatus != de.devteck.aeroxchat.model.SendStatus.DELIVERED) {
             messages[index] = messages[index].copy(sendStatus = status)
             saveChatMessages(context, contactTrivorId, messages)
         }
@@ -1035,6 +1049,7 @@ object LocalStorageManager {
 
     /** Entfernt entschlüsselte Zwischendateien (Video-, Audio- und Kamera-Cache). */
     fun clearCachedMedia(context: Context) {
+        VoiceMemory.clear()
         try {
             context.cacheDir.listFiles()?.forEach { f ->
                 if (f.isFile && (f.name.startsWith("vid_") || f.name.startsWith("aud_") ||

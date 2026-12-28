@@ -46,6 +46,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
@@ -97,6 +99,7 @@ import de.devteck.aeroxchat.ui.theme.*
 import de.devteck.aeroxchat.util.LocalStorageManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -189,11 +192,6 @@ private fun uriSizeBytes(context: android.content.Context, uri: android.net.Uri)
     -1L
 }
 
-sealed class ChatUiItem {
-    data class MessageItem(val message: ChatMessage) : ChatUiItem()
-    data class DateHeaderItem(val dateStr: String, val id: String) : ChatUiItem()
-}
-
 /** System notices (chat started, chat cleared, contact removed ...) are shown as a centered banner, not as a bubble. */
 fun isSystemNotice(msg: ChatMessage): Boolean =
     msg.msgType == "system" ||
@@ -202,26 +200,6 @@ fun isSystemNotice(msg: ChatMessage): Boolean =
         msg.text.startsWith("[TRIVOR_") ||
         msg.text.startsWith("⚠️") ||
         msg.timestamp <= 1000L
-
-fun getChatDateString(timestamp: Long): String {
-    if (timestamp <= 0L) return ""
-    val msgDate = Date(timestamp)
-    val fmtDate = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault())
-    val now = Date()
-
-    val msgCal = java.util.Calendar.getInstance().apply { time = msgDate }
-    val nowCal = java.util.Calendar.getInstance().apply { time = now }
-
-    return if (msgCal.get(java.util.Calendar.YEAR) == nowCal.get(java.util.Calendar.YEAR) &&
-        msgCal.get(java.util.Calendar.DAY_OF_YEAR) == nowCal.get(java.util.Calendar.DAY_OF_YEAR)) {
-        "Heute"
-    } else if (msgCal.get(java.util.Calendar.YEAR) == nowCal.get(java.util.Calendar.YEAR) &&
-        msgCal.get(java.util.Calendar.DAY_OF_YEAR) == nowCal.get(java.util.Calendar.DAY_OF_YEAR) - 1) {
-        "Gestern"
-    } else {
-        fmtDate.format(msgDate)
-    }
-}
 
 fun getMessageReplyPreview(msg: ChatMessage): String {
     return when (msg.msgType) {
@@ -238,7 +216,7 @@ fun getMessageReplyPreview(msg: ChatMessage): String {
             }
         }
         else -> {
-            if (msg.text.length > 200 && !msg.text.contains(" ") && !msg.text.startsWith("{")) {
+            if (LocalStorageManager.looksLikeBase64Data(msg.text, 200)) {
                 "Sprachnachricht"
             } else {
                 msg.text.take(150)
@@ -278,57 +256,30 @@ fun ChatScreen(
 
     var messageInput by remember { mutableStateOf("") }
     var highlightedMessageId by remember { mutableStateOf<String?>(null) }
-    var isRecording by remember { mutableStateOf(false) }
-    var mediaRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
-    var tempAudioFile by remember { mutableStateOf<File?>(null) }
-    var recordingSeconds by remember { mutableLongStateOf(0L) }
+    val recorder = remember { VoiceRecorder(context, coroutineScope) }
+    val voice = remember { VoicePlayer(context, coroutineScope) }
+    val images = remember { ChatImages() }
 
     DisposableEffect(Unit) {
         onDispose {
-            try {
-                mediaRecorder?.stop()
-                mediaRecorder?.release()
-            } catch (_: Exception) {}
-            LocalStorageManager.wipeFileSecurely(tempAudioFile)
+            recorder.cancel()
+            voice.dispose()
         }
     }
-
-    LaunchedEffect(isRecording) {
-        if (isRecording) {
-            recordingSeconds = 0L
-            while (true) {
-                delay(1.seconds)
-                recordingSeconds++
-            }
-        }
+    // App verlassen: Aufnahme anhalten, sie wartet dann auf „Weiter“ oder „Senden“.
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+        if (recorder.isActive && !recorder.isPaused) recorder.togglePause()
+    }
+    // Während der Aufnahme bleibt der Bildschirm an, sonst sperrt sich die App und verwirft sie.
+    val view = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(recorder.isActive) {
+        view.keepScreenOn = recorder.isActive
+        onDispose { view.keepScreenOn = false }
     }
 
-    val startAudioRecording: () -> Unit = {
-        try {
-            val file = File(context.cacheDir, "rec_${System.currentTimeMillis()}.m4a")
-            tempAudioFile = file
-            val recorder = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                MediaRecorder(context)
-            } else {
-                @Suppress("DEPRECATION")
-                MediaRecorder()
-            }.apply {
-                setAudioSource(MediaRecorder.AudioSource.MIC)
-                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioSamplingRate(48000)
-                setAudioEncodingBitRate(256000)
-                setAudioChannels(1)
-                setOutputFile(file.absolutePath)
-                prepare()
-                start()
-            }
-            mediaRecorder = recorder
-            isRecording = true
-        } catch (_: Exception) {
-            isRecording = false
-            Toast.makeText(context, "Fehler beim Starten der Aufnahme", Toast.LENGTH_SHORT).show()
-        }
+    val startAudioRecording: () -> Boolean = {
+        voice.pause()
+        recorder.start().also { if (!it) Toast.makeText(context, "Fehler beim Starten der Aufnahme", Toast.LENGTH_SHORT).show() }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -341,19 +292,16 @@ fun ChatScreen(
         }
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "Pulse")
-    val scale by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.25f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "Scale"
-    )
+    val startRecording: () -> Boolean = {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startAudioRecording()
+        else {
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            false
+        }
+    }
+
     var replyingToMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var showContactProfileDialog by remember { mutableStateOf(false) }
-    var bannerToRemove by remember { mutableStateOf<ChatMessage?>(null) }
     var messageToManage by remember { mutableStateOf<ChatMessage?>(null) }
     // Einmal ansehbare Medien: Schalter für das nächste Foto/Video und das gerade geöffnete Medium
     var viewOnceNext by remember { mutableStateOf(false) }
@@ -364,16 +312,7 @@ fun ChatScreen(
     var editInputText by remember { mutableStateOf("") }
     var viewerBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var viewerVideoFile by remember { mutableStateOf<File?>(null) }
-    var showCameraChoiceDialog by remember { mutableStateOf(false) }
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted) {
-            showCameraChoiceDialog = true
-        } else {
-            Toast.makeText(context, "Kamera-Berechtigung erforderlich", Toast.LENGTH_SHORT).show()
-        }
-    }
+    var showAttachSheet by remember { mutableStateOf(false) }
 
     // Schlüssel persönlich geprüft? Aktualisiert sich, sobald der Kontakt geprüft oder ein Schlüssel gespeichert wird.
     val contactChecked by produceState(false, uiState.trivorId, uiState.publicKeyBase64) {
@@ -516,9 +455,6 @@ fun ChatScreen(
 
 
 
-    var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingIsVideo by remember { mutableStateOf(false) }
-    var imageRotationAngle by remember { mutableFloatStateOf(0f) }
     var cameraPhotoFile by remember { mutableStateOf<File?>(null) }
     val highResCameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
@@ -743,12 +679,9 @@ fun ChatScreen(
 
 
 
-    // Auto scroll to bottom on new messages
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(0)
-        }
-    }
+    // Trenner „Ungelesen“: Stand beim Öffnen. Die Nachrichten selbst gelten danach sofort als gelesen.
+    val unreadAtOpen = remember { contact.unreadCount }
+    val firstUnread = remember { ChatLayout.firstUnread(messages, unreadAtOpen) }
 
     // Reset unread count & initial message load in background
     LaunchedEffect(contact.trivorId) {
@@ -829,36 +762,67 @@ fun ChatScreen(
         }
     }
 
-    val uiItems by remember {
-        derivedStateOf {
-            val sorted = messages.sortedBy { it.timestamp }
-            var lastDateStr: String? = null
-            val chronological = mutableListOf<ChatUiItem>()
-            val seenKeys = mutableSetOf<String>()
-            for (msg in sorted) {
-                val isSystemMsg = isSystemNotice(msg)
-                if (!isSystemMsg) {
-                    val dateStr = getChatDateString(msg.timestamp)
-                    if (dateStr.isNotBlank() && dateStr != lastDateStr) {
-                        val headerKey = "date_${dateStr}_${msg.timestamp}"
-                        if (seenKeys.add(headerKey)) {
-                            chronological.add(ChatUiItem.DateHeaderItem(dateStr, headerKey))
-                            lastDateStr = dateStr
-                        }
-                    }
-                }
-                val safeMsg = if (seenKeys.add(msg.id)) {
-                    msg
-                } else {
-                    val uniqueId = "${msg.id}_${java.util.UUID.randomUUID()}"
-                    seenKeys.add(uniqueId)
-                    msg.copy(id = uniqueId)
-                }
-                chronological.add(ChatUiItem.MessageItem(safeMsg))
-            }
-            chronological.reversed()
+    val uiItems by remember { derivedStateOf { ChatLayout.build(messages, firstUnread, unreadAtOpen) } }
+
+    fun launchCamera(video: Boolean) {
+        try {
+            val file = File(context.cacheDir, if (video) "cam_vid_${System.currentTimeMillis()}.mp4" else "cam_photo_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            if (video) { cameraVideoFile = file; highResVideoLauncher.launch(uri) } else { cameraPhotoFile = file; highResCameraLauncher.launch(uri) }
+        } catch (e: Exception) {
+            Toast.makeText(context, "Fehler: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
         }
     }
+    var cameraForVideo by remember { mutableStateOf(false) }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) launchCamera(cameraForVideo) else Toast.makeText(context, "Kamera-Berechtigung erforderlich", Toast.LENGTH_SHORT).show()
+    }
+    fun openCamera(video: Boolean) {
+        cameraForVideo = video
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) launchCamera(video)
+        else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+    }
+
+    // Neue Nachricht: Wer unten ist oder selbst schreibt, sieht sie sofort. Wer weiter oben liest, wird nicht weggerissen.
+    var newBelow by remember { mutableIntStateOf(0) }
+    val newest by remember { derivedStateOf { messages.maxByOrNull { it.timestamp } } }
+    var seenUntil by remember { mutableLongStateOf(newest?.timestamp ?: 0L) }
+    LaunchedEffect(newest?.id) {
+        val n = newest ?: return@LaunchedEffect
+        val before = seenUntil
+        seenUntil = n.timestamp
+        // Wurde nur die neueste gelöscht, ist nichts Neues gekommen.
+        if (n.timestamp <= before || (before == 0L && jumpToMessageId != null)) return@LaunchedEffect
+        if (n.isFromMe || before == 0L || listState.firstVisibleItemIndex <= 3) listState.animateScrollToItem(0)
+        else newBelow += messages.count { it.timestamp > before && !it.isFromMe }
+    }
+    // Beim Öffnen steht der Trenner im Bild, auch wenn viel Ungelesenes darunter liegt.
+    LaunchedEffect(Unit) {
+        val at = uiItems.indexOfFirst { it is ChatUiItem.UnreadItem }
+        if (at > 0 && jumpToMessageId == null) {
+            val height = snapshotFlow { listState.layoutInfo.viewportSize.height }.first { it > 0 }
+            listState.scrollToItem(at, -height * 3 / 4)
+        }
+    }
+    LaunchedEffect(Unit) {
+        snapshotFlow { listState.firstVisibleItemIndex == 0 }.collect { if (it) newBelow = 0 }
+    }
+    // Gelöschtes und Abgelaufenes darf weder weiterlaufen noch im Speicher bleiben.
+    LaunchedEffect(Unit) {
+        snapshotFlow { messages.filter { !it.isDeleted }.mapTo(HashSet()) { it.id } }.collect {
+            images.keepOnly(it)
+            voice.keepOnly(it)
+        }
+    }
+    // Direkt folgende Sprachnachrichten derselben Person laufen von selbst weiter.
+    voice.onFinished = { id ->
+        val items = uiItems
+        val i = items.indexOfFirst { it.key == id }
+        val now = (items.getOrNull(i) as? ChatUiItem.MessageItem)?.message
+        val next = (items.getOrNull(i - 1) as? ChatUiItem.MessageItem)?.message
+        if (now != null && next != null && next.msgType == "audio" && !next.isDeleted && next.isFromMe == now.isFromMe) voice.toggle(next)
+    }
+    voice.onError = { Toast.makeText(context, "Sprachnachricht konnte nicht abgespielt werden", Toast.LENGTH_SHORT).show() }
 
     val searchMatches by remember {
         derivedStateOf { if (searchOpen) ChatSearch.findMatches(messages, searchQuery) else emptyList() }
@@ -878,989 +842,404 @@ fun ChatScreen(
     LaunchedEffect(currentMatchId) {
         val id = currentMatchId ?: return@LaunchedEffect
         val idx = uiItems.indexOfFirst { it is ChatUiItem.MessageItem && it.message.id == id }
-        if (idx >= 0) listState.animateScrollToItem(idx)
+        if (idx >= 0) listState.animateScrollToItem(idx, -listState.layoutInfo.viewportSize.height / 3)
     }
 
-    Scaffold(
-        topBar = {
-            Surface(
-                color = AppSurface,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .height(64.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable { showContactProfileDialog = true }
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = handleBack,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Zurück",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val screenWidth = with(density) { androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width.toDp() }
+    val bubbleMax = (screenWidth * 0.82f).coerceAtMost(360.dp)
 
-                    Spacer(modifier = Modifier.width(4.dp))
+    fun jumpTo(id: String) {
+        val idx = uiItems.indexOfFirst { it is ChatUiItem.MessageItem && it.message.id == id }
+        if (idx < 0) return
+        coroutineScope.launch {
+            listState.animateScrollToItem(idx, -listState.layoutInfo.viewportSize.height / 3)
+            highlightedMessageId = id
+            delay(1400)
+            if (highlightedMessageId == id) highlightedMessageId = null
+        }
+    }
 
-                    val avatarBitmap = remember(contact.avatarPath, contact.avatarPath?.let { File(it).lastModified() }, contact.name) {
-                        contact.avatarPath?.let { path ->
-                            try {
-                                de.devteck.aeroxchat.crypto.SecureFileStore.decodeBitmap(path)
-                            } catch (_: Exception) {
-                                null
-                            }
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(AppSurfaceVariant),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (avatarBitmap != null) {
-                            Image(
-                                bitmap = avatarBitmap.asImageBitmap(),
-                                contentDescription = "Kontakt Avatar",
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                        } else {
-                            Text(
-                                text = contact.name.take(1).uppercase(),
-                                color = AppAccent,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = contact.name,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Lock,
-                                contentDescription = null,
-                                tint = if (contactChecked) AppSuccess else AppWarning,
-                                modifier = Modifier.size(11.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = if (contactChecked) "Verschlüsselt und geprüft" else "Verschlüsselt, noch nicht geprüft",
-                                fontSize = 11.sp,
-                                color = if (contactChecked) AppSuccess else AppWarning,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = { searchOpen = !searchOpen; if (!searchOpen) searchQuery = "" },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = "Im Chat suchen",
-                            tint = if (searchOpen) AppAccent else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-        },
-        containerColor = MaterialTheme.colorScheme.background
-    ) { paddingValues ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .imePadding()
-            ) {
-                if (searchOpen) {
-                    ChatSearchBar(
-                        query = searchQuery,
-                        onQueryChange = { searchQuery = it },
-                        position = if (searchMatches.isEmpty()) 0 else safeSearchIndex + 1,
-                        total = searchMatches.size,
-                        onOlder = { searchIndex = ChatSearch.step(safeSearchIndex, searchMatches.size, older = true) },
-                        onNewer = { searchIndex = ChatSearch.step(safeSearchIndex, searchMatches.size, older = false) },
-                        onClose = { searchOpen = false; searchQuery = "" }
+    fun openViewOnce(msg: ChatMessage) {
+        coroutineScope.launch(Dispatchers.IO) {
+            val opened = LocalStorageManager.consumeViewOnce(context, contact.trivorId, msg.id)
+            if (opened != null) {
+                // Dem Absender melden, dass sein Einmal-Medium geöffnet wurde (er sieht dann "geöffnet").
+                val receipt = android.util.Base64.encodeToString(
+                    de.devteck.aeroxchat.util.ViewOnce.openedText(msg.id).toByteArray(Charsets.UTF_8),
+                    android.util.Base64.NO_WRAP
+                )
+                de.devteck.aeroxchat.util.Outbox.send(
+                    context, networkClient,
+                    EncryptedMessageEnvelope(
+                        messageId = java.util.UUID.randomUUID().toString(),
+                        senderId = uiState.trivorId,
+                        recipientId = contact.trivorId,
+                        encryptedPayloadBase64 = receipt,
+                        ivBase64 = "MOCK_IV",
+                        signatureBase64 = "MOCK_SIGNATURE"
                     )
-                }
-                // Messages List
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                ) {
-                    if (uiItems.isEmpty()) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Unterhaltung gestartet.\nNachrichten werden über eine verschlüsselte Verbindung übertragen.",
-                                color = AppTextMuted,
-                                fontSize = 13.sp,
-                                textAlign = TextAlign.Center
-                            )
-                        }
+                )
+            }
+            withContext(Dispatchers.Main) {
+                onceIsVideo = msg.msgType == "video"
+                onceBytes = opened
+                onceOpen = true
+            }
+        }
+    }
+
+    val sendText: () -> Unit = {
+        val textToSend = messageInput.trim()
+        if (textToSend.isNotBlank()) {
+            messageInput = ""
+            val activeReply = replyingToMessage
+            replyingToMessage = null
+
+            coroutineScope.launch(Dispatchers.IO) {
+                try {
+                    val finalPayloadText = if (activeReply != null) {
+                        de.devteck.aeroxchat.util.ReplyText.encode(textToSend, getMessageReplyPreview(activeReply))
                     } else {
-                        LazyColumn(
-                            reverseLayout = true,
-                            state = listState,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(uiItems, key = { item ->
-                                when (item) {
-                                    is ChatUiItem.DateHeaderItem -> item.id
-                                    is ChatUiItem.MessageItem -> item.message.id
-                                }
-                            }) { item ->
-                                when (item) {
-                                    is ChatUiItem.DateHeaderItem -> {
-                                        Box(
-                                            modifier = Modifier
-                                                .animateItem(fadeInSpec = null, fadeOutSpec = null)
-                                                .fillMaxWidth()
-                                                .padding(vertical = 8.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Surface(
-                                                color = AppSurface,
-                                                shape = RoundedCornerShape(12.dp),
-                                                border = BorderStroke(1.dp, AppBorder)
-                                            ) {
-                                                Text(
-                                                    text = item.dateStr,
-                                                    fontSize = 11.5.sp,
-                                                    color = AppTextMuted,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                    is ChatUiItem.MessageItem -> {
-                                        val msg = item.message
-                                        val isHighlighted = msg.id == highlightedMessageId || msg.id == currentMatchId
-                                        val isSystem = isSystemNotice(msg)
+                        textToSend
+                    }
 
-                                        if (isSystem) {
-                                            val isWarning = msg.msgType == "system" || msg.text.startsWith("⚠️")
-                                            val bannerText = when {
-                                                msg.text == "Chat gestartet" -> "Unterhaltung gestartet • Verschlüsselte Verbindung"
-                                                else -> msg.text.removePrefix("⚠️").trim()
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .animateItem(fadeInSpec = null, fadeOutSpec = null)
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 28.dp, vertical = 10.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Surface(
-                                                    color = if (isWarning) AppErrorContainer else AppSuccessContainer,
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    border = BorderStroke(1.dp, if (isWarning) AppError.copy(alpha = 0.55f) else AppSuccess.copy(alpha = 0.35f))
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = if (isWarning) Icons.Default.Warning else Icons.Default.Lock,
-                                                            contentDescription = null,
-                                                            tint = if (isWarning) AppError else AppSuccess,
-                                                            modifier = Modifier.size(14.dp)
-                                                        )
-                                                        Spacer(modifier = Modifier.width(8.dp))
-                                                        Text(
-                                                            text = bannerText,
-                                                            fontSize = 12.sp,
-                                                            color = if (isWarning) AppOnErrorContainer else AppOnSurface,
-                                                            fontWeight = FontWeight.Medium,
-                                                            textAlign = TextAlign.Center,
-                                                            modifier = Modifier.weight(1f, fill = false)
-                                                        )
-                                                        if (isWarning) {
-                                                            Spacer(modifier = Modifier.width(4.dp))
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .size(48.dp)
-                                                                    .clickable {
-                                                                        coroutineScope.launch(Dispatchers.IO) {
-                                                                            LocalStorageManager.deleteSingleMessage(context, contact.trivorId, msg.id)
-                                                                        }
-                                                                    },
-                                                                contentAlignment = Alignment.Center
-                                                            ) {
-                                                                Icon(
-                                                                    imageVector = Icons.Default.Close,
-                                                                    contentDescription = "Hinweis entfernen",
-                                                                    tint = AppOnErrorContainer,
-                                                                    modifier = Modifier.size(16.dp)
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        } else {
-                                            val isFromMe = msg.isFromMe
-                                            var offsetX by remember(msg.id) { mutableFloatStateOf(0f) }
+                    val bytes = finalPayloadText.toByteArray(Charsets.UTF_8)
+                    val base64Data = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                    CryptoManager.wipeMemory(bytes)
 
-                                            Box(
-                                                modifier = Modifier
-                                                    .animateItem(fadeInSpec = null, fadeOutSpec = null)
-                                                    .fillMaxWidth()
-                                                    .padding(vertical = 2.dp)
-                                                    .pointerInput(Unit) {
-                                                        detectHorizontalDragGestures(
-                                                            onDragEnd = {
-                                                                if (offsetX > 60f) {
-                                                                    replyingToMessage = msg
-                                                                }
-                                                                offsetX = 0f
-                                                            },
-                                                            onHorizontalDrag = { _, dragAmount ->
-                                                                offsetX = (offsetX + dragAmount).coerceIn(0f, 120f)
-                                                            }
-                                                        )
-                                                    },
-                                                contentAlignment = if (isFromMe) Alignment.CenterEnd else Alignment.CenterStart
-                                            ) {
-                                                val bubbleShape = RoundedCornerShape(12.dp)
-                                                Surface(
-                                                    color = when {
-                                                        isHighlighted -> AppAccent.copy(alpha = 0.35f)
-                                                        isFromMe -> AppAccentContainer
-                                                        else -> AppSurfaceVariant
-                                                    },
-                                                    shape = bubbleShape,
-                                                    border = if (isHighlighted) BorderStroke(1.dp, AppAccent) else if (isFromMe) BorderStroke(1.dp, AppAccentBorder) else BorderStroke(1.dp, AppBorder),
-                                                    modifier = Modifier
-                                                        .widthIn(max = 300.dp)
-                                                        .combinedClickable(
-                                                            onClick = {},
-                                                            onLongClick = { messageToManage = msg }
-                                                        )
-                                                ) {
-                                                    Column(
-                                                        modifier = Modifier.padding(8.dp)
-                                                    ) {
-                                                        // Reply quote preview banner inside bubble if replied
-                                                        if (!msg.replyToText.isNullOrBlank()) {
-                                                            Surface(
-                                                                color = Color.Black.copy(alpha = 0.3f),
-                                                                shape = RoundedCornerShape(18.dp),
-                                                                modifier = Modifier
-                                                                    .fillMaxWidth()
-                                                                    .padding(bottom = 8.dp)
-                                                            ) {
-                                                                Row(
-                                                                    modifier = Modifier.padding(8.dp),
-                                                                    verticalAlignment = Alignment.CenterVertically
-                                                                ) {
-                                                                    Box(
-                                                                        modifier = Modifier
-                                                                            .width(3.dp)
-                                                                            .height(28.dp)
-                                                                            .background(AppAccent)
-                                                                    )
-                                                                    Spacer(modifier = Modifier.width(8.dp))
-                                                                    Text(
-                                                                        text = msg.replyToText ?: "",
-                                                                        fontSize = 11.5.sp,
-                                                                        color = AppTextMuted,
-                                                                        maxLines = 2,
-                                                                        overflow = TextOverflow.Ellipsis
-                                                                    )
-                                                                }
-                                                            }
-                                                        }
+                    val newMsg = ChatMessage(
+                        senderId = uiState.trivorId,
+                        recipientId = contact.trivorId,
+                        text = textToSend,
+                        isFromMe = true,
+                        replyToText = activeReply?.let { getMessageReplyPreview(it) },
+                        replyToMessageId = activeReply?.id
+                    )
+                    withContext(Dispatchers.Main) {
+                        messages.add(newMsg)
+                    }
+                    LocalStorageManager.saveChatMessage(context, contact.trivorId, newMsg)
 
-                                                        val detectedType = LocalStorageManager.detectMessageType(msg.msgType, msg.text)
-
-                                                        if (msg.viewOnce && !msg.isDeleted) {
-                                                            ViewOnceBubble(message = msg, onOpen = {
-                                                                coroutineScope.launch(Dispatchers.IO) {
-                                                                    val opened = LocalStorageManager.consumeViewOnce(context, contact.trivorId, msg.id)
-                                    if (opened != null) {
-                                        // Dem Absender melden, dass sein Einmal-Medium geöffnet wurde (er sieht dann "geöffnet").
-                                        val receipt = android.util.Base64.encodeToString(
-                                            de.devteck.aeroxchat.util.ViewOnce.openedText(msg.id).toByteArray(Charsets.UTF_8),
-                                            android.util.Base64.NO_WRAP
-                                        )
-                                        de.devteck.aeroxchat.util.Outbox.send(
-                                            context, networkClient,
-                                            EncryptedMessageEnvelope(
-                                                messageId = java.util.UUID.randomUUID().toString(),
-                                                senderId = uiState.trivorId,
-                                                recipientId = contact.trivorId,
-                                                encryptedPayloadBase64 = receipt,
-                                                ivBase64 = "MOCK_IV",
-                                                signatureBase64 = "MOCK_SIGNATURE"
-                                            )
-                                        )
-                                    }
-                                                                    withContext(Dispatchers.Main) {
-                                                                        onceIsVideo = msg.msgType == "video"
-                                                                        onceBytes = opened
-                                                                        onceOpen = true
-                                                                    }
-                                                                }
-                                                            })
-                                                        } else if (detectedType == "image" && !msg.isDeleted) {
-                                                            var imgBitmap by remember(msg.id) { mutableStateOf<Bitmap?>(null) }
-                                                            LaunchedEffect(msg.id, msg.text) {
-                                                                withContext(Dispatchers.IO) {
-                                                                    try {
-                                                                        val file = File(msg.text)
-                                                                        if (file.exists()) {
-                                                                            imgBitmap = de.devteck.aeroxchat.crypto.SecureFileStore.decodeBitmap(file.absolutePath)
-                                                                        } else {
-                                                                            val bytes = android.util.Base64.decode(msg.text, android.util.Base64.NO_WRAP)
-                                                                            imgBitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                                                                            CryptoManager.wipeMemory(bytes)
-                                                                        }
-                                                                    } catch (_: Exception) {}
-                                                                }
-                                                            }
-
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .size(220.dp, 220.dp)
-                                                                    .clip(RoundedCornerShape(12.dp))
-                                                                    .background(Color.Black)
-                                                                    .clickable {
-                                                                        imgBitmap?.let { viewerBitmap = it }
-                                                                    },
-                                                                contentAlignment = Alignment.Center
-                                                            ) {
-                                                                if (imgBitmap != null) {
-                                                                    Image(
-                                                                        bitmap = imgBitmap!!.asImageBitmap(),
-                                                                        contentDescription = "Bild",
-                                                                        contentScale = ContentScale.Crop,
-                                                                        modifier = Modifier.fillMaxSize()
-                                                                    )
-                                                                } else {
-                                                                    CircularProgressIndicator(color = AppAccent, modifier = Modifier.size(24.dp))
-                                                                }
-                                                            }
-                                                        } else if (detectedType == "video" && !msg.isDeleted) {
-                                                            VideoMessageBubble(
-                                                                message = msg,
-                                                                onPlayVideo = { file -> viewerVideoFile = file }
-                                                            )
-                                                        } else if (detectedType == "audio" && !msg.isDeleted) {
-                                                            var isPlayingAudio by remember(msg.id) { mutableStateOf(false) }
-                                                            var audioPlayer by remember(msg.id) { mutableStateOf<MediaPlayer?>(null) }
-                                                            var audioProgress by remember(msg.id) { mutableFloatStateOf(0f) }
-
-                                                            DisposableEffect(msg.id) {
-                                                                onDispose {
-                                                                    try {
-                                                                        audioPlayer?.stop()
-                                                                        audioPlayer?.release()
-                                                                    } catch (_: Exception) {}
-                                                                }
-                                                            }
-
-                                                            Row(
-                                                                verticalAlignment = Alignment.CenterVertically,
-                                                                modifier = Modifier.width(210.dp).padding(vertical = 4.dp)
-                                                            ) {
-                                                                IconButton(
-                                                                    onClick = {
-                                                                        if (isPlayingAudio) {
-                                                                            audioPlayer?.pause()
-                                                                            isPlayingAudio = false
-                                                                        } else {
-                                                                            try {
-                                                                                if (audioPlayer == null) {
-                                                                                    val player = MediaPlayer()
-                                                                                    val cacheFile = File(context.cacheDir, "aud_${msg.id}.m4a")
-                                                                                    if (!cacheFile.exists() || cacheFile.length() == 0L) {
-                                                                                        val decodedBytes = android.util.Base64.decode(msg.text, android.util.Base64.NO_WRAP)
-                                                                                        cacheFile.writeBytes(decodedBytes)
-                                                                                        CryptoManager.wipeMemory(decodedBytes)
-                                                                                    }
-                                                                                    player.setDataSource(cacheFile.absolutePath)
-                                                                                    player.prepare()
-                                                                                    player.setOnCompletionListener {
-                                                                                        isPlayingAudio = false
-                                                                                        audioProgress = 0f
-                                                                                    }
-                                                                                    audioPlayer = player
-                                                                                }
-                                                                                audioPlayer?.start()
-                                                                                isPlayingAudio = true
-                                                                            } catch (_: Exception) {
-                                                                                Toast.makeText(context, "Sprachnachricht konnte nicht abgespielt werden", Toast.LENGTH_SHORT).show()
-                                                                            }
-                                                                        }
-                                                                    },
-                                                                    modifier = Modifier.size(40.dp)
-                                                                ) {
-                                                                    Icon(
-                                                                        imageVector = if (isPlayingAudio) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                                                        contentDescription = "Audio Play/Pause",
-                                                                        tint = AppAccent,
-                                                                        modifier = Modifier.size(26.dp)
-                                                                    )
-                                                                }
-                                                                Spacer(modifier = Modifier.width(8.dp))
-                                                                Column(modifier = Modifier.weight(1f)) {
-                                                                    LinearProgressIndicator(
-                                                                        progress = { audioProgress },
-                                                                        color = AppAccent,
-                                                                        trackColor = AppSurfaceVariant,
-                                                                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(12.dp))
-                                                                    )
-                                                                    Spacer(modifier = Modifier.height(4.dp))
-                                                                    Text(
-                                                                        text = if (isPlayingAudio) "Wiedergabe..." else "Sprachnachricht",
-                                                                        fontSize = 11.5.sp,
-                                                                        color = AppTextMuted
-                                                                    )
-                                                                }
-                                                            }
-                                                        } else {
-                                                            Text(
-                                                                text = if (searchOpen && searchQuery.isNotBlank() && !msg.isDeleted) {
-                                                                    androidx.compose.ui.text.buildAnnotatedString {
-                                                                        append(msg.text)
-                                                                        ChatSearch.highlightRanges(msg.text, searchQuery).forEach { r ->
-                                                                            addStyle(
-                                                                                androidx.compose.ui.text.SpanStyle(background = AppAccent.copy(alpha = 0.35f)),
-                                                                                r.first, r.last + 1
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                } else androidx.compose.ui.text.AnnotatedString(msg.text),
-                                                                fontSize = 15.sp,
-                                                                color = MaterialTheme.colorScheme.onSurface,
-                                                                fontStyle = if (msg.isDeleted) FontStyle.Italic else FontStyle.Normal
-                                                            )
-                                                        }
-
-                                                        Spacer(modifier = Modifier.height(4.dp))
-
-                                                        Row(
-                                                            modifier = Modifier.align(Alignment.End),
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            if (msg.isEdited) {
-                                                                Text(
-                                                                    text = "bearbeitet",
-                                                                    fontSize = 10.sp,
-                                                                    color = AppTextMuted
-                                                                )
-                                                                Spacer(modifier = Modifier.width(4.dp))
-                                                            }
-                                                            Text(
-                                                                text = LocalStorageManager.formatTimestamp(msg.timestamp),
-                                                                fontSize = 10.5.sp,
-                                                                fontFamily = de.devteck.aeroxchat.ui.theme.Mono,
-                                                                color = AppTextMuted
-                                                            )
-                                                            if (msg.disappearMs > 0L) {
-                                                                Spacer(modifier = Modifier.width(8.dp))
-                                                                DisappearCountdown(msg.expiresAt)
-                                                            }
-                                                            if (msg.isFromMe && msg.sendStatus != "sent") {
-                                                                Spacer(modifier = Modifier.width(8.dp))
-                                                                Text(
-                                                                    text = de.devteck.aeroxchat.model.SendStatus.label(msg.sendStatus),
-                                                                    fontSize = 10.5.sp,
-                                                                    fontFamily = de.devteck.aeroxchat.ui.theme.Mono,
-                                                                    color = if (de.devteck.aeroxchat.model.SendStatus.isFailed(msg.sendStatus)) MaterialTheme.colorScheme.error else AppTextMuted
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                    val contacts = LocalStorageManager.getContacts(context)
+                    val timeFmt = LocalStorageManager.formatTimestamp(newMsg.timestamp)
+                    val updatedContacts = contacts.map { c ->
+                        if (c.trivorId == contact.trivorId) {
+                            c.copy(lastMessage = textToSend, lastMessageTime = timeFmt)
+                        } else {
+                            c
                         }
                     }
+                    LocalStorageManager.saveContacts(context, updatedContacts)
+
+                    val envelope = EncryptedMessageEnvelope(
+                        messageId = newMsg.id,
+                        senderId = uiState.trivorId,
+                        recipientId = contact.trivorId,
+                        encryptedPayloadBase64 = base64Data,
+                        ivBase64 = "MOCK_IV",
+                        signatureBase64 = "MOCK_SIGNATURE"
+                    )
+                    de.devteck.aeroxchat.util.Outbox.send(context, networkClient, envelope, contact.trivorId, newMsg.id)
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    val sendVoice: () -> Unit = {
+        val recording = recorder.finish()
+        if (recording == null) {
+            Toast.makeText(context, "Die Aufnahme war zu kurz", Toast.LENGTH_SHORT).show()
+        } else coroutineScope.launch(Dispatchers.IO) {
+            try {
+                val bytes = try { recording.file.readBytes() } finally { LocalStorageManager.wipeFileSecurely(recording.file) }
+                if (bytes.isNotEmpty()) {
+                    val base64Data = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                    CryptoManager.wipeMemory(bytes)
+
+                    val newMsg = ChatMessage(
+                        senderId = uiState.trivorId,
+                        recipientId = contact.trivorId,
+                        text = base64Data,
+                        isFromMe = true,
+                        msgType = "audio",
+                        durationMs = recording.durationMs
+                    )
+                    withContext(Dispatchers.Main) {
+                        replyingToMessage = null
+                        messages.add(newMsg)
+                    }
+                    LocalStorageManager.saveChatMessage(context, contact.trivorId, newMsg)
+
+                    val contacts = LocalStorageManager.getContacts(context)
+                    val timeFmt = LocalStorageManager.formatTimestamp(newMsg.timestamp)
+                    val updatedContacts = contacts.map { c ->
+                        if (c.trivorId == contact.trivorId) {
+                            c.copy(lastMessage = "Sprachnachricht", lastMessageTime = timeFmt)
+                        } else c
+                    }
+                    LocalStorageManager.saveContacts(context, updatedContacts)
+
+                    val envelope = EncryptedMessageEnvelope(
+                        messageId = newMsg.id,
+                        senderId = uiState.trivorId,
+                        recipientId = contact.trivorId,
+                        encryptedPayloadBase64 = base64Data,
+                        ivBase64 = "MOCK_IV",
+                        signatureBase64 = "MOCK_SIGNATURE",
+                        msgType = "audio",
+                        durationMs = recording.durationMs
+                    )
+                    de.devteck.aeroxchat.util.Outbox.send(context, networkClient, envelope, contact.trivorId, newMsg.id)
                 }
-
-                if (messages.any { it.isFromMe && it.sendStatus == de.devteck.aeroxchat.model.SendStatus.PENDING_NO_TOR }) {
-                    TorDownBar(onSendDirect = {
-                        de.devteck.aeroxchat.tor.Tor.allowDirect()
-                        coroutineScope.launch(Dispatchers.IO) {
-                            try { de.devteck.aeroxchat.util.Outbox.flush(context, networkClient, force = true) } catch (_: Exception) {}
-                        }
-                    })
-                }
-
-                // Audio recording active HUD overlay
-                if (isRecording) {
-                    Surface(
-                        color = AppSurface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, AppBorder)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(14.dp)
-                                        .scale(scale)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(AppError)
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                val mins = recordingSeconds / 60
-                                val secs = recordingSeconds % 60
-                                Text(
-                                    text = String.format(Locale.getDefault(), "Aufnahme... %d:%02d", mins, secs),
-                                    color = AppError,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp
-                                )
-                            }
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                IconButton(
-                                    onClick = {
-                                        try {
-                                            mediaRecorder?.stop()
-                                            mediaRecorder?.release()
-                                        } catch (_: Exception) {}
-                                        mediaRecorder = null
-                                        isRecording = false
-                                        LocalStorageManager.wipeFileSecurely(tempAudioFile)
-                                        tempAudioFile = null
-                                    }
-                                ) {
-                                    Icon(imageVector = Icons.Default.Close, contentDescription = "Abbrechen", tint = AppTextMuted)
-                                }
-
-                                Button(
-                                    onClick = {
-                                        try {
-                                            mediaRecorder?.stop()
-                                            mediaRecorder?.release()
-                                        } catch (_: Exception) {}
-                                        mediaRecorder = null
-                                        isRecording = false
-
-                                        tempAudioFile?.let { file ->
-                                            if (file.exists() && file.length() > 0L) {
-                                                coroutineScope.launch(Dispatchers.IO) {
-                                                    try {
-                                                        val bytes = file.readBytes()
-                                                        LocalStorageManager.wipeFileSecurely(file)
-                                                        tempAudioFile = null
-
-                                                        if (bytes.isNotEmpty()) {
-                                                            val base64Data = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-                                                            CryptoManager.wipeMemory(bytes)
-
-                                                            val newMsg = ChatMessage(
-                                                                senderId = uiState.trivorId,
-                                                                recipientId = contact.trivorId,
-                                                                text = base64Data,
-                                                                isFromMe = true,
-                                                                msgType = "audio",
-                                                                durationMs = recordingSeconds * 1000L
-                                                            )
-                                                            withContext(Dispatchers.Main) {
-                                                                replyingToMessage = null
-                                                                messages.add(newMsg)
-                                                            }
-                                                            LocalStorageManager.saveChatMessage(context, contact.trivorId, newMsg)
-
-                                                            val contacts = LocalStorageManager.getContacts(context)
-                                                            val timeFmt = LocalStorageManager.formatTimestamp(newMsg.timestamp)
-                                                            val updatedContacts = contacts.map { c ->
-                                                                if (c.trivorId == contact.trivorId) {
-                                                                    c.copy(lastMessage = "Sprachnachricht", lastMessageTime = timeFmt)
-                                                                } else c
-                                                            }
-                                                            LocalStorageManager.saveContacts(context, updatedContacts)
-
-                                                            val envelope = EncryptedMessageEnvelope(
-                                                                messageId = newMsg.id,
-                                                                senderId = uiState.trivorId,
-                                                                recipientId = contact.trivorId,
-                                                                encryptedPayloadBase64 = base64Data,
-                                                                ivBase64 = "MOCK_IV",
-                                                                signatureBase64 = "MOCK_SIGNATURE",
-                                                                msgType = "audio",
-                                                                durationMs = recordingSeconds * 1000L
-                                                            )
-                                                            de.devteck.aeroxchat.util.Outbox.send(context, networkClient, envelope, contact.trivorId, newMsg.id)
-                                                        }
-                                                    } catch (_: Exception) {
-                                                        withContext(Dispatchers.Main) {
-                                                            Toast.makeText(context, "Fehler beim Senden der Sprachnachricht", Toast.LENGTH_SHORT).show()
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = AppAccentFill)
-                                ) {
-                                    Icon(imageVector = Icons.AutoMirrored.Filled.Send, contentDescription = "Senden", tint = AppOnAccent)
-                                }
-                            }
-                        }
-                    }
-                } else if (removedByPeer) {
-                    Surface(
-                        color = AppSurface,
-                        modifier = Modifier.fillMaxWidth().border(width = (0.5).dp, color = AppBorder)
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            Text("Entfernt", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
-                            Text(
-                                "Dieser Kontakt hat dich entfernt. Du kannst keine Nachrichten mehr senden und nur noch den Kontakt löschen.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = AppTextMuted
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            OutlinedButton(
-                                onClick = {
-                                    coroutineScope.launch(Dispatchers.IO) {
-                                        LocalStorageManager.deleteContact(context, contact.trivorId)
-                                        withContext(Dispatchers.Main) {
-                                            Toast.makeText(context, "Kontakt gelöscht.", Toast.LENGTH_SHORT).show()
-                                            handleBack()
-                                        }
-                                    }
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            ) {
-                                Text("Kontakt löschen", color = MaterialTheme.colorScheme.error)
-                            }
-                        }
-                    }
-                } else {
-                    // Chat Input Bar
-                    Surface(
-                        color = AppSurface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(width = (0.5).dp, color = AppBorder)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            // Reply Preview Banner
-                            if (replyingToMessage != null) {
-                                Surface(
-                                    color = AppSurfaceVariant,
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, AppBorder),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 8.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .width(3.dp)
-                                                .height(32.dp)
-                                                .background(AppAccent)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Antwort an Nachricht",
-                                                fontSize = 11.sp,
-                                                color = AppAccent,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = getMessageReplyPreview(replyingToMessage!!),
-                                                fontSize = 12.sp,
-                                                color = AppTextMuted,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { replyingToMessage = null },
-                                            modifier = Modifier.size(28.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Close,
-                                                contentDescription = "Schließen",
-                                                tint = AppTextMuted,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                // Attachment (+) button for media & files
-                                IconButton(
-                                    onClick = {
-                                        mediaPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                                    },
-                                    modifier = Modifier.size(40.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.AttachFile,
-                                        contentDescription = "Medien & Datei anhängen",
-                                        tint = AppAccent,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-
-                                IconButton(
-                                    onClick = {
-                                        val hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-                                        if (hasCam) {
-                                            showCameraChoiceDialog = true
-                                        } else {
-                                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                                        }
-                                    },
-                                    modifier = Modifier.size(40.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.CameraAlt,
-                                        contentDescription = "Kamera Foto/Video",
-                                        tint = AppAccent,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-
-                                IconButton(
-                                    onClick = {
-                                        viewOnceNext = !viewOnceNext
-                                        if (viewOnceNext) Toast.makeText(context, "Das nächste Foto oder Video ist nur einmal ansehbar", Toast.LENGTH_SHORT).show()
-                                    },
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .background(if (viewOnceNext) AppAccent.copy(alpha = 0.18f) else Color.Transparent, CircleShape)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Visibility,
-                                        contentDescription = if (viewOnceNext) "Einmal ansehbar: an" else "Einmal ansehbar: aus",
-                                        tint = if (viewOnceNext) AppAccent else AppTextMuted,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.width(4.dp))
-
-                                TextField(
-                                    value = messageInput,
-                                    onValueChange = { messageInput = it },
-                                    placeholder = { Text("Nachricht", color = AppTextMuted) },
-                                    maxLines = 5,
-                                    shape = RoundedCornerShape(18.dp),
-                                    colors = TextFieldDefaults.colors(
-                                        focusedContainerColor = AppSurfaceVariant,
-                                        unfocusedContainerColor = AppSurfaceVariant,
-                                        focusedIndicatorColor = Color.Transparent,
-                                        unfocusedIndicatorColor = Color.Transparent,
-                                        cursorColor = AppAccent,
-                                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp, max = 120.dp)
-                                )
-
-                                Spacer(modifier = Modifier.width(8.dp))
-
-                                if (messageInput.isBlank()) {
-                                    // Voice Recording Mic Button
-                                    IconButton(
-                                        onClick = {
-                                            val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                                            if (hasMic) {
-                                                startAudioRecording()
-                                            } else {
-                                                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                            }
-                                        },
-                                        modifier = Modifier.size(44.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Mic,
-                                            contentDescription = "Sprachnachricht aufnehmen",
-                                            tint = AppAccent,
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                    }
-                                } else {
-                                    // Send Button
-                                    Button(
-                                        onClick = {
-                                            val textToSend = messageInput.trim()
-                                            if (textToSend.isNotBlank()) {
-                                                messageInput = ""
-                                                val activeReply = replyingToMessage
-                                                replyingToMessage = null
-
-                                                coroutineScope.launch(Dispatchers.IO) {
-                                                    try {
-                                                        val finalPayloadText = if (activeReply != null) {
-                                                            val quotedSnippet = getMessageReplyPreview(activeReply)
-                                                            "[TRIVOR_REPLY:$quotedSnippet]$textToSend"
-                                                        } else {
-                                                            textToSend
-                                                        }
-
-                                                        val bytes = finalPayloadText.toByteArray(Charsets.UTF_8)
-                                                        val base64Data = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-                                                        CryptoManager.wipeMemory(bytes)
-
-                                                        val newMsg = ChatMessage(
-                                                            senderId = uiState.trivorId,
-                                                            recipientId = contact.trivorId,
-                                                            text = textToSend,
-                                                            isFromMe = true,
-                                                            replyToText = activeReply?.let { getMessageReplyPreview(it) },
-                                                            replyToMessageId = activeReply?.id
-                                                        )
-                                                        withContext(Dispatchers.Main) {
-                                                            messages.add(newMsg)
-                                                        }
-                                                        LocalStorageManager.saveChatMessage(context, contact.trivorId, newMsg)
-
-                                                        val contacts = LocalStorageManager.getContacts(context)
-                                                        val timeFmt = LocalStorageManager.formatTimestamp(newMsg.timestamp)
-                                                        val updatedContacts = contacts.map { c ->
-                                                            if (c.trivorId == contact.trivorId) {
-                                                                c.copy(lastMessage = textToSend, lastMessageTime = timeFmt)
-                                                            } else {
-                                                                c
-                                                            }
-                                                        }
-                                                        LocalStorageManager.saveContacts(context, updatedContacts)
-
-                                                        val envelope = EncryptedMessageEnvelope(
-                                                            messageId = newMsg.id,
-                                                            senderId = uiState.trivorId,
-                                                            recipientId = contact.trivorId,
-                                                            encryptedPayloadBase64 = base64Data,
-                                                            ivBase64 = "MOCK_IV",
-                                                            signatureBase64 = "MOCK_SIGNATURE"
-                                                        )
-                                                        de.devteck.aeroxchat.util.Outbox.send(context, networkClient, envelope, contact.trivorId, newMsg.id)
-                                                    } catch (_: Exception) {}
-                                                }
-                                            }
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = AppAccentFill),
-                                        shape = RoundedCornerShape(12.dp),
-                                        contentPadding = PaddingValues(0.dp),
-                                        modifier = Modifier.size(44.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.Send,
-                                            contentDescription = "Senden",
-                                            tint = AppOnAccent,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "Fehler beim Senden der Sprachnachricht", Toast.LENGTH_SHORT).show()
                 }
             }
         }
     }
 
-    // Camera Choice Dialog (Photo vs Video)
-    if (showCameraChoiceDialog) {
-        AlertDialog(
-            onDismissRequest = { showCameraChoiceDialog = false },
-            containerColor = AppSurface,
-            title = { Text("Kamera", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold) },
-            text = { Text("Möchtest du ein Foto oder ein Video aufnehmen und sicher senden?", color = AppTextMuted) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showCameraChoiceDialog = false
-                        try {
-                            cameraPhotoFile = File(context.cacheDir, "cam_photo_${System.currentTimeMillis()}.jpg")
-                            val photoUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", cameraPhotoFile!!)
-                            highResCameraLauncher.launch(photoUri)
-                        } catch (e: Exception) {
-                            Toast.makeText(context, "Fehler: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+    Scaffold(
+        topBar = {
+            Surface(color = AppSurface, shadowElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .statusBarsPadding()
+                        .fillMaxWidth()
+                        .height(60.dp)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = handleBack, modifier = Modifier.size(44.dp)) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Zurück",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClickLabel = "Kontaktinfos öffnen") { showContactProfileDialog = true }
+                            .padding(vertical = 5.dp, horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        de.devteck.aeroxchat.ui.components.AppAvatar(name = contact.name, avatarPath = contact.avatarPath, size = 42.dp, colorKey = contact.trivorId)
+                        Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
+                            Text(
+                                text = contact.name,
+                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = if (contactChecked) Icons.Default.VerifiedUser else Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = if (contactChecked) AppSuccess else AppWarning,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = if (contactChecked) "Verschlüsselt und geprüft" else "Verschlüsselt, noch nicht geprüft",
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 16.sp,
+                                    color = if (contactChecked) AppSuccess else AppWarning,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(start = 4.dp)
+                                )
+                            }
                         }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = AppAccentFill)
-                ) { Text("Foto aufnehmen", fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = {
-                OutlinedButton(
-                    onClick = {
-                        showCameraChoiceDialog = false
-                        try {
-                            cameraVideoFile = File(context.cacheDir, "cam_vid_${System.currentTimeMillis()}.mp4")
-                            val videoUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", cameraVideoFile!!)
-                            highResVideoLauncher.launch(videoUri)
-                        } catch (e: Exception) {
-                            Toast.makeText(context, "Fehler: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = AppAccent)
-                ) { Text("Video aufnehmen", fontWeight = FontWeight.Bold) }
+                    }
+                    IconButton(
+                        onClick = { searchOpen = !searchOpen; if (!searchOpen) searchQuery = "" },
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Im Chat suchen",
+                            tint = if (searchOpen) AppAccent else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
+                }
             }
+        },
+        containerColor = AppChatBackground
+    ) { paddingValues ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+                .consumeWindowInsets(paddingValues)
+                .imePadding()
+        ) {
+            if (searchOpen) {
+                ChatSearchBar(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    position = if (searchMatches.isEmpty()) 0 else safeSearchIndex + 1,
+                    total = searchMatches.size,
+                    onOlder = { searchIndex = ChatSearch.step(safeSearchIndex, searchMatches.size, older = true) },
+                    onNewer = { searchIndex = ChatSearch.step(safeSearchIndex, searchMatches.size, older = false) },
+                    onClose = { searchOpen = false; searchQuery = "" }
+                )
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                val startOnTop by remember { derivedStateOf { (uiItems.lastOrNull() as? ChatUiItem.MessageItem)?.let { ChatLayout.isStart(it.message) } == true } }
+                val arrangement = remember(startOnTop) {
+                    object : Arrangement.Vertical {
+                        override fun androidx.compose.ui.unit.Density.arrange(totalSize: Int, sizes: IntArray, outPositions: IntArray) =
+                            ChatLayout.arrange(totalSize, sizes, startOnTop, outPositions)
+                    }
+                }
+                LazyColumn(
+                    reverseLayout = true,
+                    verticalArrangement = arrangement,
+                    state = listState,
+                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(uiItems, key = { it.key }, contentType = { it::class }) { item ->
+                        Box(Modifier.animateItem(fadeInSpec = tween(160), fadeOutSpec = tween(120)).fillMaxWidth()) {
+                            when (item) {
+                                is ChatUiItem.DateHeaderItem -> Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) { DateChip(item.dateStr) }
+                                is ChatUiItem.UnreadItem -> UnreadDivider(item.count)
+                                is ChatUiItem.MessageItem -> if (isSystemNotice(item.message)) {
+                                    NoticeBanner(item.message, onRemove = {
+                                        coroutineScope.launch(Dispatchers.IO) { LocalStorageManager.deleteSingleMessage(context, contact.trivorId, item.message.id) }
+                                    })
+                                } else {
+                                    MessageRow(
+                                        item = item,
+                                        contactName = contact.name,
+                                        highlighted = item.message.id == highlightedMessageId || item.message.id == currentMatchId,
+                                        search = if (searchOpen) searchQuery else "",
+                                        maxWidth = bubbleMax,
+                                        canReply = !removedByPeer,
+                                        quoted = { ChatLayout.quoted(messages, it) },
+                                        images = images,
+                                        voice = voice,
+                                        onReply = { replyingToMessage = item.message },
+                                        onMenu = { messageToManage = item.message },
+                                        onJump = { jumpTo(it) },
+                                        onOpenOnce = { openViewOnce(item.message) },
+                                        onOpenImage = { viewerBitmap = it },
+                                        onOpenVideo = { viewerVideoFile = it }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Beim Scrollen zeigt eine Marke oben, von welchem Tag die Nachrichten sind.
+                val topDay by remember {
+                    derivedStateOf {
+                        val top = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf ""
+                        (uiItems.getOrNull(top) as? ChatUiItem.MessageItem)?.day.orEmpty()
+                    }
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = listState.isScrollInProgress && topDay.isNotEmpty(),
+                    enter = fadeIn(tween(120)),
+                    exit = fadeOut(tween(300, delayMillis = 700)),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp)
+                ) { DateChip(topDay) }
+
+                val away by remember { derivedStateOf { listState.firstVisibleItemIndex > 3 } }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = away || newBelow > 0,
+                    enter = androidx.compose.animation.scaleIn(tween(140)) + fadeIn(tween(140)),
+                    exit = androidx.compose.animation.scaleOut(tween(120)) + fadeOut(tween(120)),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 8.dp)
+                ) {
+                    BadgedBox(badge = {
+                        if (newBelow > 0) Badge(containerColor = AppAccentFill, contentColor = AppOnAccent, modifier = Modifier.offset(x = (-6).dp, y = 4.dp)) { Text(if (newBelow > 99) "99+" else "$newBelow") }
+                    }) {
+                        Surface(
+                            onClick = { coroutineScope.launch { if (listState.firstVisibleItemIndex > 30) listState.scrollToItem(20); listState.animateScrollToItem(0) } },
+                            shape = CircleShape,
+                            color = if (ThemeState.dark) AppSurfaceHigh else AppSurface,
+                            shadowElevation = 4.dp,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Zur neuesten Nachricht", tint = AppTextMuted, modifier = Modifier.padding(9.dp))
+                        }
+                    }
+                }
+            }
+
+            if (messages.any { it.isFromMe && it.sendStatus == de.devteck.aeroxchat.model.SendStatus.PENDING_NO_TOR }) {
+                TorDownBar(onSendDirect = {
+                    de.devteck.aeroxchat.tor.Tor.allowDirect()
+                    coroutineScope.launch(Dispatchers.IO) {
+                        try { de.devteck.aeroxchat.util.Outbox.flush(context, networkClient, force = true) } catch (_: Exception) {}
+                    }
+                })
+            }
+
+            if (removedByPeer) {
+                Surface(color = AppSurface, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Text("Entfernt", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
+                        Text(
+                            "Dieser Kontakt hat dich entfernt. Du kannst keine Nachrichten mehr senden und nur noch den Kontakt löschen.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AppTextMuted
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                coroutineScope.launch(Dispatchers.IO) {
+                                    LocalStorageManager.deleteContact(context, contact.trivorId)
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(context, "Kontakt gelöscht.", Toast.LENGTH_SHORT).show()
+                                        handleBack()
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) {
+                            Text("Kontakt löschen", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            } else {
+                ChatComposer(
+                    text = messageInput,
+                    onTextChange = { messageInput = it },
+                    reply = replyingToMessage?.let { ReplyDraft(if (it.isFromMe) "Du" else contact.name, getMessageReplyPreview(it)) },
+                    onCancelReply = { replyingToMessage = null },
+                    viewOnce = viewOnceNext,
+                    onViewOnceOff = { viewOnceNext = false },
+                    recorder = recorder,
+                    onAttach = { showAttachSheet = true },
+                    onCamera = { openCamera(false) },
+                    onSendText = sendText,
+                    onRecord = startRecording,
+                    onSendVoice = sendVoice
+                )
+            }
+        }
+    }
+
+    if (showAttachSheet) {
+        AttachSheet(
+            viewOnce = viewOnceNext,
+            onViewOnce = { viewOnceNext = it },
+            onGallery = {
+                showAttachSheet = false
+                mediaPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            },
+            onPhoto = { showAttachSheet = false; openCamera(false) },
+            onVideo = { showAttachSheet = false; openCamera(true) },
+            onDismiss = { showAttachSheet = false }
         )
     }
 
@@ -1962,99 +1341,54 @@ fun ChatScreen(
         )
     }
 
-    // Message Management Dialog (Long-press: Reply, Edit, Delete, Copy)
+    // Lange drücken: antworten, bearbeiten, löschen
     messageToManage?.let { msg ->
-        val canEdit = msg.isFromMe && (System.currentTimeMillis() - msg.timestamp < 15 * 60 * 1000L) && !msg.isDeleted && !msg.viewOnce
-        val canDelete = msg.isFromMe && !msg.isDeleted
+        val isText = LocalStorageManager.detectMessageType(msg.msgType, msg.text) == "text"
+        MessageSheet(
+            title = if (msg.isFromMe) "Du" else contact.name,
+            preview = if (msg.isDeleted) "Diese Nachricht wurde gelöscht" else getMessageReplyPreview(msg),
+            canReply = !msg.isDeleted && !removedByPeer,
+            canEdit = isText && msg.isFromMe && (System.currentTimeMillis() - msg.timestamp < 15 * 60 * 1000L) && !msg.isDeleted && !msg.viewOnce,
+            canDeleteForAll = msg.isFromMe && !msg.isDeleted,
+            onReply = {
+                replyingToMessage = msg
+                messageToManage = null
+            },
+            onEdit = {
+                messageToEdit = msg
+                editInputText = msg.text
+                messageToManage = null
+            },
+            onDeleteForAll = {
+                val targetMsgId = msg.id
+                val targetTimestamp = msg.timestamp
+                messageToManage = null
 
-        AlertDialog(
-            onDismissRequest = { messageToManage = null },
-            containerColor = AppSurface,
-            title = { Text("Nachricht", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            replyingToMessage = msg
-                            messageToManage = null
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = AppAccent)
-                    ) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.Reply, contentDescription = "Antworten", modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Antworten", fontWeight = FontWeight.Bold)
-                    }
+                coroutineScope.launch(Dispatchers.IO) {
+                    LocalStorageManager.markMessageAsDeleted(context, contact.trivorId, targetMsgId, targetTimestamp)
+                    val deleteNotice = "[TRIVOR_MSG_DELETED:$targetMsgId:$targetTimestamp]"
+                    val bytes = deleteNotice.toByteArray(Charsets.UTF_8)
+                    val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                    CryptoManager.wipeMemory(bytes)
 
-                    if (canEdit) {
-                        OutlinedButton(
-                            onClick = {
-                                messageToEdit = msg
-                                editInputText = msg.text
-                                messageToManage = null
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = AppAccent)
-                        ) {
-                            Text("Nachricht bearbeiten", fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    if (canDelete) {
-                        OutlinedButton(
-                            onClick = {
-                                val targetMsgId = msg.id
-                                val targetTimestamp = msg.timestamp
-                                messageToManage = null
-
-                                coroutineScope.launch(Dispatchers.IO) {
-                                    LocalStorageManager.markMessageAsDeleted(context, contact.trivorId, targetMsgId, targetTimestamp)
-                                    val deleteNotice = "[TRIVOR_MSG_DELETED:$targetMsgId:$targetTimestamp]"
-                                    val bytes = deleteNotice.toByteArray(Charsets.UTF_8)
-                                    val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-                                    CryptoManager.wipeMemory(bytes)
-
-                                    val envelope = EncryptedMessageEnvelope(
-                                        messageId = System.currentTimeMillis().toString(),
-                                        senderId = uiState.trivorId,
-                                        recipientId = contact.trivorId,
-                                        encryptedPayloadBase64 = b64,
-                                        ivBase64 = "MOCK_IV",
-                                        signatureBase64 = "MOCK_SIGNATURE"
-                                    )
-                                    de.devteck.aeroxchat.util.Outbox.send(context, networkClient, envelope)
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                        ) {
-                            Text("Für alle löschen", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            val targetMsgId = msg.id
-                            messageToManage = null
-                            LocalStorageManager.deleteSingleMessage(context, contact.trivorId, targetMsgId)
-                            Toast.makeText(context, "Nachricht gelöscht", Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = AppTextMuted)
-                    ) {
-                        Text("Nur für mich löschen", color = AppTextMuted, fontWeight = FontWeight.Bold)
-                    }
+                    val envelope = EncryptedMessageEnvelope(
+                        messageId = System.currentTimeMillis().toString(),
+                        senderId = uiState.trivorId,
+                        recipientId = contact.trivorId,
+                        encryptedPayloadBase64 = b64,
+                        ivBase64 = "MOCK_IV",
+                        signatureBase64 = "MOCK_SIGNATURE"
+                    )
+                    de.devteck.aeroxchat.util.Outbox.send(context, networkClient, envelope)
                 }
             },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { messageToManage = null }) {
-                    Text("Abbrechen", color = AppTextMuted)
-                }
-            }
+            onDeleteForMe = {
+                val targetMsgId = msg.id
+                messageToManage = null
+                LocalStorageManager.deleteSingleMessage(context, contact.trivorId, targetMsgId)
+                Toast.makeText(context, "Nachricht gelöscht", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { messageToManage = null }
         )
     }
 
@@ -2192,24 +1526,6 @@ fun ChatScreen(
             onDismiss = { viewerVideoFile = null }
         )
     }
-}
-
-/** Zeigt bei selbstlöschenden Nachrichten die Restzeit. Vor dem Lesen steht dort "nach Lesen". */
-@Composable
-private fun DisappearCountdown(expiresAt: Long) {
-    val now by produceState(System.currentTimeMillis(), expiresAt) {
-        while (expiresAt > 0L) {
-            value = System.currentTimeMillis()
-            val left = expiresAt - value
-            delay(if (left in 1..60_000L) 1000L else 15_000L)
-        }
-    }
-    Text(
-        text = if (expiresAt > 0L) "löscht in " + de.devteck.aeroxchat.util.Disappearing.remainingLabel(expiresAt, now) else "löscht nach Lesen",
-        fontSize = 10.5.sp,
-        fontFamily = de.devteck.aeroxchat.ui.theme.Mono,
-        color = AppAccent
-    )
 }
 
 /**

@@ -187,35 +187,7 @@ fun ContactProfileScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     // Avatar
-                    val avatarBitmap = remember(live.avatarPath, live.avatarPath?.let { File(it).lastModified() }) {
-                        live.avatarPath?.let { path ->
-                            try { de.devteck.aeroxchat.crypto.SecureFileStore.decodeBitmap(path) } catch (_: Exception) { null }
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(112.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(AppSurfaceVariant)
-                            .border(BorderStroke(2.dp, AppAccent), RoundedCornerShape(12.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (avatarBitmap != null) {
-                            Image(
-                                bitmap = avatarBitmap.asImageBitmap(),
-                                contentDescription = "Profilbild",
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                        } else {
-                            Text(
-                                text = live.name.take(1).uppercase(),
-                                color = AppAccent,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 44.sp
-                            )
-                        }
-                    }
+                    de.devteck.aeroxchat.ui.components.AppAvatar(name = live.name, avatarPath = live.avatarPath, size = 112.dp, colorKey = live.trivorId)
 
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
@@ -346,6 +318,8 @@ fun ContactProfileScreen(
                             )
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(16.dp))
 
                     ProfileCard {
                         Row(

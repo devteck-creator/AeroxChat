@@ -205,10 +205,10 @@ fun ProfileScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(90.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .size(96.dp)
+                                    .clip(androidx.compose.foundation.shape.CircleShape)
                                     .background(AppSurfaceVariant)
-                                    .border(2.dp, AppAccent, RoundedCornerShape(12.dp))
+                                    .border(2.dp, AppAccent, androidx.compose.foundation.shape.CircleShape)
                                     .clickable {
                                         val permission = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
                                             android.Manifest.permission.READ_MEDIA_IMAGES
@@ -222,7 +222,8 @@ fun ProfileScreen(
                                 if (profileBitmap != null) {
                                     Image(
                                         bitmap = profileBitmap.asImageBitmap(),
-                                        contentDescription = "Profile Picture",
+                                        contentDescription = "Profilbild",
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 } else {

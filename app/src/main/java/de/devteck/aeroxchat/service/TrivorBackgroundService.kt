@@ -611,7 +611,7 @@ class TrivorBackgroundService : Service() {
         }
 
         val wire = de.devteck.aeroxchat.util.ViewOnce.parseWire(env.msgType)
-        val detectedMsgType = LocalStorageManager.detectMessageType(wire.base, env.encryptedPayloadBase64)
+        val detectedMsgType = LocalStorageManager.receivedType(wire.base, env.encryptedPayloadBase64)
 
         val decodedText = when (detectedMsgType) {
             "image" -> "Bild"
@@ -992,31 +992,8 @@ class TrivorBackgroundService : Service() {
                 )
             }
         } else {
-            if (decodedText.startsWith("[TRIVOR_")) {
-                return
-            }
-            val pair: Pair<String, String?> = try {
-                val jsonObj = JSONObject(decodedText)
-                val t = jsonObj.optString("text", jsonObj.optString("message", decodedText))
-                val q = jsonObj.optString("quote", "").ifBlank { null }
-                Pair(t, q)
-            } catch (_: Exception) {
-                if (decodedText.startsWith("[TRIVOR_REPLY:")) {
-                    val content = decodedText.removePrefix("[TRIVOR_REPLY:")
-                    val closeBr = content.indexOf(']')
-                    if (closeBr != -1) {
-                        val actual = content.substring(closeBr + 1)
-                        val quoted = content.substring(0, closeBr)
-                        Pair(actual, quoted)
-                    } else {
-                        Pair(decodedText, null)
-                    }
-                } else {
-                    Pair(decodedText, null)
-                }
-            }
-            val actualText = pair.first
-            val rawReplyQuote = pair.second
+            if (de.devteck.aeroxchat.util.ReplyText.isUnknownControl(decodedText)) return
+            val (actualText, rawReplyQuote) = de.devteck.aeroxchat.util.ReplyText.decode(decodedText)
             val replyQuote = when {
                 rawReplyQuote == null -> null
                 rawReplyQuote == "Bild" || rawReplyQuote.startsWith("📷") -> "Bild"

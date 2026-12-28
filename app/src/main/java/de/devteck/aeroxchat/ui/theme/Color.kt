@@ -37,6 +37,20 @@ val AppAccentContainer: Color get() = pick(Color(0xFF2A2410), Color(0xFFFFE8B0))
 val AppAccentBorder: Color get() = pick(Color(0xFF6B5415), Color(0xFFE2B14A))       // Rahmen auf AppAccentContainer
 val AppOnAccentContainer: Color get() = pick(Color(0xFFFBE3A6), Color(0xFF3B2A00))
 
+// Chat: Hintergrund, Sprechblasen und was klein in der Blase steht (Uhrzeit, Häkchen, ungespielter Teil der Wellenform)
+val AppChatBackground: Color get() = pick(Color(0xFF0A0C10), Color(0xFFE8ECF1))
+val AppBubbleMine: Color get() = pick(Color(0xFF3A2E12), Color(0xFFFFE9B8))
+val AppBubbleOther: Color get() = pick(Color(0xFF1B222B), Color(0xFFFFFFFF))
+val AppMetaMine: Color get() = pick(Color(0xFFC7B283), Color(0xFF6E5519))
+val AppMetaOther: Color get() = pick(Color(0xFF8E9AAA), Color(0xFF5B6778))
+val AppErrorOnMine: Color get() = pick(Color(0xFFFF9C9C), Color(0xFFB3261E))
+
+/** Farben für Kontakte ohne Profilbild. Weiße Schrift ist auf allen gut lesbar. */
+val AvatarColors = listOf(
+    Color(0xFFB4532A), Color(0xFF86600F), Color(0xFF2E7D4F), Color(0xFF1C7384),
+    Color(0xFF2F6DB5), Color(0xFF6A57B8), Color(0xFF9C4080), Color(0xFFB23A48)
+)
+
 // Text
 val AppOnBackground: Color get() = pick(Color(0xFFE6EAF0), Color(0xFF12161C))
 val AppOnSurface: Color get() = pick(Color(0xFFD5DAE1), Color(0xFF1E242C))

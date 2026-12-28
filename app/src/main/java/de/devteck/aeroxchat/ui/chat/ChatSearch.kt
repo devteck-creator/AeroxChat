@@ -24,7 +24,7 @@ object ChatSearch {
             }
             else -> {
                 // Lange Zeichenfolgen ohne Leerzeichen sind Daten (zum Beispiel Base64), kein Text.
-                if (msg.text.length > 200 && !msg.text.contains(" ") && !msg.text.startsWith("{")) null else msg.text
+                if (de.devteck.aeroxchat.util.LocalStorageManager.looksLikeBase64Data(msg.text, 200)) null else msg.text
             }
         }
     }
