@@ -1,8 +1,12 @@
 package de.devteck.aeroxchat
 
+import de.devteck.aeroxchat.call.CallCrypto
+import de.devteck.aeroxchat.call.CallSignal
 import de.devteck.aeroxchat.crypto.Blobs
 import de.devteck.aeroxchat.crypto.MessageCrypto
+import de.devteck.aeroxchat.crypto.PaddedBody
 import de.devteck.aeroxchat.crypto.Ratchet
+import de.devteck.aeroxchat.crypto.SealedEnvelope
 import org.junit.Assert.*
 import org.junit.Test
 import org.signal.libsignal.protocol.state.SessionRecord
@@ -53,6 +57,35 @@ class RatchetTest {
         connect(); talk(30)
         assertEquals(4, SessionRecord(a.mem.get("ses_AER-B")!!).sessionVersion)
         assertTrue("Einmal-Schlüssel sind gelöscht", b.mem.names("pre_").isEmpty() && b.mem.names("sig_").isEmpty() && b.mem.names("kem_").isEmpty())
+    }
+
+    /** Der Server soll ein Klingeln nicht von einer kurzen Textnachricht unterscheiden können. */
+    @Test fun callSignal_looksLikeShortTextMessage() {
+        connect(); talk(3)
+        val me = "AER-AAAA-BBBB-CCCC"; val you = "AER-DDDD-EEEE-FFFF"
+        val key = MessageCrypto.generateEncryptionKeyPair().public
+        val secret = ByteArray(32) { 3 }
+        val id = java.util.UUID.randomUUID().toString()
+        fun shape(type: String, payload: String, body: String) =
+            SealedEnvelope.seal(SealedEnvelope.Inner(me, id, type, payload), body, you, 5L, key, secret).split(".").map { it.length }
+        val texts = (0 until 40).map {
+            val plain = PaddedBody.encode(PaddedBody.Body("Hallo $it", "text", 0L, clock))
+            val content = a.r.content(plain, aad)
+            val head = a.r.sealHead(b.id, content)
+            assertArrayEquals(plain, b.r.open(a.id, Ratchet.PREFIX + head + content.bodyB64, aad).also { o -> o.commit() }.value)
+            if (it % 5 == 0) a.read(b, b.send(a, "zurück"))
+            shape("text", Ratchet.PREFIX + head, content.bodyB64)
+        }.toSet()
+        val root = ByteArray(32) { 9 }
+        val calls = CallSignal.Type.entries.map {
+            val offer = it == CallSignal.Type.OFFER
+            val s = CallSignal(it, Base64.getEncoder().encodeToString(ByteArray(16)), clock,
+                if (offer) CallCrypto.encode(CallCrypto.newKeyPair().public) else "", if (offer) "a".repeat(56) else "")
+            shape(CallSignal.MSG_TYPE, CallSignal.seal(s, root, me, you, id), CallSignal.filler())
+        }.toSet()
+        assertEquals(texts, calls)
+        assertEquals(1, calls.size)
+        assertNotEquals(CallSignal.filler(), CallSignal.filler())
     }
 
     @Test fun lostAndReorderedMessages() {

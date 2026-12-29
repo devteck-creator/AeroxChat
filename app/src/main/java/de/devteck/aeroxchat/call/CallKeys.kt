@@ -18,6 +18,15 @@ object CallKeys {
     /** Beide haben den Schlüssel, und Mitteilungen gehen ohne lesbare Absenderangabe hinaus. */
     fun canCall(c: Contact?): Boolean = c != null && possible(c) && c.call?.ready == true
 
+    /** Warum noch kein Anruf geht, in Worten für den Nutzer. */
+    fun problem(c: Contact?): String = when {
+        c == null || !possible(c) ->
+            "Anrufe gehen mit diesem Kontakt noch nicht. Schreibt euch je eine Nachricht und versuche es dann noch einmal. Ihr braucht beide mindestens Version 2.11.1."
+        c.call?.peer.isNullOrEmpty() ->
+            "Anrufe sind mit diesem Kontakt noch nicht eingerichtet. Er braucht mindestens Version 2.11.1 und muss AeroxChat einmal öffnen."
+        else -> "Anrufe werden gerade eingerichtet. Versuche es in einer Minute noch einmal."
+    }
+
     /** Schickt jedem Kontakt einmal die eigene Hälfte. Mit Pausen, sonst wären die Kontakte am Zeitpunkt erkennbar. */
     fun distribute(context: Context, send: (to: String, text: String) -> Unit) {
         val now = System.currentTimeMillis()
@@ -33,7 +42,7 @@ object CallKeys {
         val c = LocalStorageManager.findContact(context, contactId)?.takeIf(::possible) ?: return null
         val key = (c.call ?: fresh()).copy(sentAt = System.currentTimeMillis())
         LocalStorageManager.updateContact(context, contactId) { it.copy(call = key) }
-        return key.text()
+        return key.ask()
     }
 
     /** Verarbeitet die Hälfte eines Kontakts. Rückgabe: was ihm zu antworten ist, sonst null. */

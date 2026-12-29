@@ -22,10 +22,21 @@ data class CallKey(
     val ready: Boolean get() = acked && peer.isNotEmpty()
 
     /** "[TRIVOR_CALLKEY:1:eigene Hälfte:Prüfwert der fremden Hälfte oder -]" */
-    fun text(): String = "$PREFIX$VERSION:$mine:${if (peer.isEmpty()) "-" else tag(peer)}]"
+    fun text(): String = message(if (peer.isEmpty()) "-" else tag(peer))
 
-    /** Noch nicht bestätigt: höchstens einmal am Tag erneut. Eine zurückgestellte Uhr zählt als fällig. */
-    fun isDue(now: Long): Boolean = !acked && (sentAt > now || now - sentAt >= GAP_MS)
+    /**
+     * Fragt nach, solange die Bestätigung fehlt. Ohne Prüfwert, denn nur darauf antwortet der Kontakt sicher: Mit Prüfwert hielte
+     * er alles für erledigt, obwohl seine letzte Mitteilung hier nie ankam.
+     */
+    fun ask(): String = message("-")
+
+    private fun message(proof: String) = "$PREFIX$VERSION:$mine:$proof]"
+
+    /**
+     * Noch nicht bestätigt: höchstens einmal am Tag erneut, oder nach zehn Minuten, wenn der Kontakt sicher schon telefonieren kann.
+     * Eine zurückgestellte Uhr zählt als fällig.
+     */
+    fun isDue(now: Long): Boolean = !acked && (sentAt > now || now - sentAt >= if (peer.isEmpty()) GAP_MS else KNOWN_GAP_MS)
 
     fun toJson(): JSONObject = JSONObject().put("mine", mine).put("peer", peer).put("acked", acked).put("sentAt", sentAt)
 
@@ -42,6 +53,7 @@ data class CallKey(
         const val PREFIX = "[TRIVOR_CALLKEY:"
         private const val VERSION = 1
         private const val GAP_MS = 24L * 60 * 60 * 1000
+        private const val KNOWN_GAP_MS = 10L * 60 * 1000
 
         fun create(random: ByteArray): CallKey {
             require(random.size == 32)
@@ -71,8 +83,10 @@ data class CallKey(
             if (half.size != 32 || parts[1] == own.mine) return null
             val changed = own.peer != parts[1]
             val hasMine = parts[2] == tag(own.mine)
-            // Antworten, solange einer von beiden noch etwas nicht weiß. Danach ist Ruhe.
-            return Received(own.copy(peer = parts[1], acked = hasMine), answer = changed || !hasMine)
+            // Einmal bestätigt bleibt bestätigt: Eine verspätete ältere Mitteilung ändert daran nichts, nur eine neue Hälfte.
+            val acked = hasMine || (own.acked && !changed)
+            // Antworten, solange einer von beiden noch etwas nicht weiß, und einmal, sobald alles bestätigt ist. Danach ist Ruhe.
+            return Received(own.copy(peer = parts[1], acked = acked), answer = changed || !hasMine || !own.acked)
         }
     }
 }

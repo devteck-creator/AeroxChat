@@ -129,6 +129,26 @@ fun MainScreen(
             },
             dismissButton = { TextButton(onClick = ::asked) { Text("Nicht jetzt", color = AppTextMuted) } }
         )
+    } else if (mayAskBattery && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+        !de.devteck.aeroxchat.util.AppSettings.values.lockedCallAsked && !de.devteck.aeroxchat.call.CallNotifications.fullScreenAllowed(context)
+    ) {
+        // Nur wenn Android das Recht nicht von selbst gegeben hat.
+        fun asked() = de.devteck.aeroxchat.util.AppSettings.update(context) { it.copy(lockedCallAsked = true) }
+        AlertDialog(
+            onDismissRequest = ::asked,
+            containerColor = de.devteck.aeroxchat.ui.theme.AppSurface,
+            title = { Text("Anrufe bei gesperrtem Handy?") },
+            text = { Text("Ist dein Handy gesperrt, zeigt Android einen Anruf gerade nur als kleine Benachrichtigung. Mit der Erlaubnis erscheint dann der ganze Bildschirm mit Annehmen und Ablehnen.\n\nÄndern kannst du das jederzeit in den Einstellungen.", color = AppTextMuted) },
+            confirmButton = {
+                TextButton(onClick = {
+                    asked()
+                    try {
+                        context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:" + context.packageName)))
+                    } catch (_: Exception) {}
+                }) { Text("Erlauben", color = AppAccent) }
+            },
+            dismissButton = { TextButton(onClick = ::asked) { Text("Nicht jetzt", color = AppTextMuted) } }
+        )
     }
 
     LaunchedEffect(selectedContact) {

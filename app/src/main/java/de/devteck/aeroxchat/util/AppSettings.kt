@@ -24,6 +24,7 @@ object AppSettings {
         val receiveViaTor: Boolean = false,
         /** Die Frage nach der Ausnahme vom Akku-Sparen erscheint nur einmal von selbst. */
         val batteryAsked: Boolean = false,
+        val lockedCallAsked: Boolean = false,
         /** Darstellung: 0 = wie das System, 1 = hell, 2 = dunkel. */
         val themeMode: Int = THEME_DARK
     ) {
@@ -69,6 +70,7 @@ object AppSettings {
         put("sendViaTor", v.sendViaTor)
         put("receiveViaTor", v.receiveViaTor)
         put("batteryAsked", v.batteryAsked)
+        put("lockedCallAsked", v.lockedCallAsked)
         put("themeMode", v.themeMode)
     }.toString()
 
@@ -83,6 +85,7 @@ object AppSettings {
             sendViaTor = o.optBoolean("sendViaTor", true) || o.optBoolean("receiveViaTor", false),
             receiveViaTor = o.optBoolean("receiveViaTor", false),
             batteryAsked = o.optBoolean("batteryAsked", false),
+            lockedCallAsked = o.optBoolean("lockedCallAsked", false),
             themeMode = o.optInt("themeMode", THEME_DARK).let { if (it in THEME_SYSTEM..THEME_DARK) it else THEME_DARK }
         )
     }

@@ -20,7 +20,7 @@ class CallTest {
 
     // ---- Anruf-Schlüssel -------------------------------------------------------------------------------------
 
-    @Test fun keyExchange_endsAfterThreeMessages_andBothHaveTheSameRoot() {
+    @Test fun keyExchange_ends_andBothHaveTheSameRoot() {
         var ka = CallKey.create(rnd(32))
         var kb = CallKey.create(rnd(32))
         val r1 = CallKey.receive(kb, ka.text())!!
@@ -31,7 +31,9 @@ class CallTest {
         assertTrue(r2.answer); assertTrue(ka.ready)
         val r3 = CallKey.receive(kb, ka.text())!!
         kb = r3.key
-        assertFalse(r3.answer); assertTrue(kb.ready)
+        assertTrue(r3.answer); assertTrue(kb.ready)
+        val r4 = CallKey.receive(ka, kb.text())!!
+        assertFalse(r4.answer); assertEquals(ka, r4.key)
         assertArrayEquals(ka.root(a, b), kb.root(b, a))
         assertArrayEquals(ka.root(a, b), ka.root(a.lowercase() + " ", b))
         assertFalse(ka.root(a, b).contentEquals(ka.root(a, "AER-CCCC-0000-0003")))
@@ -43,7 +45,60 @@ class CallTest {
         assertTrue(a1.answer && b1.answer)
         val a2 = CallKey.receive(a1.key, b1.key.text())!!; val b2 = CallKey.receive(b1.key, a1.key.text())!!
         assertTrue(a2.key.ready && b2.key.ready)
-        assertFalse(a2.answer || b2.answer)
+        assertFalse(CallKey.receive(a2.key, b2.key.text())!!.answer || CallKey.receive(b2.key, a2.key.text())!!.answer)
+    }
+
+    /** Zwei Handys mit Leitung. [lost]: diese Mitteilungen (gezählt ab 1) kommen nie an. Rückgabe: Zahl der Mitteilungen. */
+    private fun talk(k: Array<CallKey>, first: List<Int>, lost: Set<Int> = emptySet(), swap: Boolean = false): Int {
+        val line = ArrayDeque(first.map { it to k[it].ask() })
+        var n = 0
+        while (line.isNotEmpty()) {
+            assertTrue("hört nicht auf", ++n < 20)
+            val (from, text) = if (swap) line.removeLast() else line.removeFirst()
+            if (n in lost) continue
+            val r = CallKey.receive(k[1 - from], text)!!
+            k[1 - from] = r.key
+            if (r.answer) line.addLast((1 - from) to r.key.text())
+        }
+        return n
+    }
+
+    @Test fun keyExchange_lostMessage_healsWhenOneSideAsksAgain() {
+        for (first in listOf(listOf(0), listOf(0, 1))) for (lost in 1..5) {
+            val k = arrayOf(CallKey.create(rnd(32)), CallKey.create(rnd(32)))
+            talk(k, first, setOf(lost))
+            // Wer noch nicht fertig ist, fragt noch einmal, wie nach dem Tippen auf „Anrufen“.
+            for (i in 0..1) if (!k[i].ready) talk(k, listOf(i))
+            assertTrue("$first, verloren $lost: ${k[0].ready} ${k[1].ready}", k[0].ready && k[1].ready)
+            assertArrayEquals(k[0].root(a, b), k[1].root(b, a))
+        }
+    }
+
+    /** Hängt nur eine Seite und der Kontakt hat noch die Fassung davor, reicht das Update auf dieser Seite. */
+    @Test fun keyExchange_healsWithPreviousVersion() {
+        val x = CallKey.create(rnd(32)); val y = CallKey.create(rnd(32))
+        var stuck = x.copy(peer = y.mine); var old = y.copy(peer = x.mine, acked = true)
+        // Fassung davor: bestätigt nur, wer gerade einen Prüfwert schickt, und antwortet nur ohne ihn.
+        fun previous(proof: Boolean): Boolean { old = old.copy(acked = proof); return !proof }
+        assertTrue(previous(stuck.ask() == stuck.text()))
+        val r = CallKey.receive(stuck, old.text())!!; stuck = r.key
+        assertTrue(r.answer && stuck.ready)
+        assertFalse(previous(!stuck.text().endsWith(":-]")))
+        assertTrue(old.ready)
+    }
+
+    @Test fun keyExchange_messagesInWrongOrder_bothEndReady() {
+        val k = arrayOf(CallKey.create(rnd(32)), CallKey.create(rnd(32)))
+        val early = k[1].text()
+        talk(k, listOf(0))
+        assertTrue(k[0].ready && k[1].ready)
+        val late = CallKey.receive(k[0], early)!! // Die erste Mitteilung war länger unterwegs als alle späteren.
+        k[0] = late.key
+        if (late.answer) k[1] = CallKey.receive(k[1], late.key.text())!!.key
+        assertTrue("${k[0].ready} ${k[1].ready}", k[0].ready && k[1].ready)
+        val both = arrayOf(CallKey.create(rnd(32)), CallKey.create(rnd(32)))
+        talk(both, listOf(0, 1), swap = true)
+        assertTrue(both[0].ready && both[1].ready)
     }
 
     @Test fun keyExchange_peerStartsOver() {
@@ -65,6 +120,7 @@ class CallTest {
         val k = CallKey.create(rnd(32)).copy(sentAt = 10 * day)
         assertFalse(k.isDue(10 * day + 1000)); assertTrue(k.isDue(11 * day)); assertTrue(k.isDue(day))
         assertFalse(k.copy(acked = true).isDue(20 * day))
+        assertTrue(k.copy(peer = b64(rnd(32))).isDue(10 * day + 11 * 60_000L)); assertFalse(k.copy(peer = b64(rnd(32))).isDue(10 * day + 60_000L))
         val full = k.copy(peer = b64(rnd(32)), acked = true)
         assertEquals(full, CallKey.fromJson(org.json.JSONObject(full.toJson().toString())))
         assertNull(CallKey.fromJson(null)); assertNull(CallKey.fromJson(org.json.JSONObject()))

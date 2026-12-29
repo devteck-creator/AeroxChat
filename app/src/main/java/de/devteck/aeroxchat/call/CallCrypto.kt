@@ -1,5 +1,6 @@
 package de.devteck.aeroxchat.call
 
+import de.devteck.aeroxchat.crypto.PaddedBody
 import de.devteck.aeroxchat.crypto.MessageCrypto
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -15,7 +16,10 @@ import javax.crypto.KeyAgreement
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-/** Mitteilungen rund ums Klingeln. Sie laufen als verborgene Nachricht über den Server, der nur eine Nachricht wie jede andere sieht. */
+/**
+ * Mitteilungen rund ums Klingeln. Sie laufen als verborgene Nachricht über den Server und sind mit [filler] so aufgebaut und
+ * so groß wie eine kurze Textnachricht.
+ */
 data class CallSignal(
     val type: Type,
     val callId: String,
@@ -46,6 +50,10 @@ data class CallSignal(
             val c = CallCrypto.gcm(Cipher.ENCRYPT_MODE, key(root, sender), iv, aad(sender, recipient, messageId))
             return PREFIX + Base64.getEncoder().encodeToString(iv + c.doFinal(json.toString().toByteArray()))
         }
+
+        /** Zufall anstelle des verschlüsselten Inhalts einer kurzen Textnachricht. Ohne ihn wäre ein Klingeln für den Server erkennbar. */
+        fun filler(): String =
+            Base64.getEncoder().encodeToString(ByteArray(12 + PaddedBody.paddedSize(1) + 16).also { SecureRandom().nextBytes(it) })
 
         /** null: nicht von diesem Kontakt oder verändert. */
         fun open(payload: String, root: ByteArray, sender: String, recipient: String, messageId: String): CallSignal? = try {

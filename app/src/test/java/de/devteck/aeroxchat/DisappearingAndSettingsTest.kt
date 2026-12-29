@@ -42,7 +42,7 @@ class DisappearingAndSettingsTest {
 
     @Test
     fun settingsRoundTrip() {
-        val v = AppSettings.Values(screenshotProtection = false, lockDelayMs = 300_000L, hideNotificationNames = true, batteryAsked = true)
+        val v = AppSettings.Values(screenshotProtection = false, lockDelayMs = 300_000L, hideNotificationNames = true, lockedCallAsked = true, batteryAsked = true)
         assertEquals(v, AppSettings.fromJson(AppSettings.toJson(v)))
     }
 
@@ -53,6 +53,7 @@ class DisappearingAndSettingsTest {
         assertEquals(AppSettings.DEFAULT_LOCK_DELAY_MS, d.lockDelayMs)
         assertFalse(d.hideNotificationNames)
         assertFalse(d.batteryAsked)
+        assertFalse(d.lockedCallAsked)
         assertEquals(AppSettings.DEFAULT_LOCK_DELAY_MS, AppSettings.fromJson("{\"lockDelayMs\":7}").lockDelayMs)
     }
 }

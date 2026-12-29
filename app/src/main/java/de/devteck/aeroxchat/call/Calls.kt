@@ -120,7 +120,7 @@ object Calls {
         val contact = LocalStorageManager.findContact(app, contactId)
         if (contact == null || !CallKeys.canCall(contact)) {
             CallKeys.retry(app, contactId)
-            return "Anrufe gehen, sobald ihr beide mindestens Version 2.11.0 habt. Danach dauert es noch einen Moment."
+            return CallKeys.problem(contact)
         }
         if (!Tor.hasNetwork()) return "Keine Internetverbindung"
         val me = myId() ?: return "Keine Identität"
@@ -167,7 +167,7 @@ object Calls {
         val contact = LocalStorageManager.findContact(context, env.senderId) ?: return true
         val key = contact.call?.takeIf { it.peer.isNotEmpty() } ?: return true
         if (contact.isPending || contact.removedByPeer) return true
-        val signal = CallSignal.open(env.encryptedPayloadBase64, key.root(me, contact.trivorId), contact.trivorId, me, env.messageId) ?: return true
+        val signal = CallSignal.open(env.sealedHead.ifEmpty { env.encryptedPayloadBase64 }, key.root(me, contact.trivorId), contact.trivorId, me, env.messageId) ?: return true
         val app = context.applicationContext
         main.post { received(app, contact, me, signal) }
         return true
@@ -231,7 +231,7 @@ object Calls {
             messageId = id, senderId = me, recipientId = contact.trivorId, encryptedPayloadBase64 = payload,
             ivBase64 = "", signatureBase64 = "", msgType = CallSignal.MSG_TYPE
         )
-        val wrapped = Passes.wrap(contact, env, payload)
+        val wrapped = Passes.wrap(contact, env, payload, CallSignal.filler())
         val result = client.sendMessage(wrapped)
         if ((result.exceptionOrNull() as? SendFailedException)?.error == SendError.PASS_REJECTED) {
             Passes.rejected(app, contact.trivorId, wrapped.pass)
