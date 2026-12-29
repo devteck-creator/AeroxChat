@@ -92,12 +92,16 @@ internal object TorRace {
 }
 
 /** Neuer eigener Weg durch Tor zum Server. [opened] bekommt die Verbindung vor dem Aufbau, damit sie sich abbrechen lässt. */
-internal fun connectPath(connectMs: Int, user: ByteArray = ByteArray(16).also { SecureRandom().nextBytes(it) }, opened: (LocalSocket) -> Unit = {}): LocalSocket {
+internal fun connectPath(connectMs: Int, user: ByteArray = ByteArray(16).also { SecureRandom().nextBytes(it) }, opened: (LocalSocket) -> Unit = {}): LocalSocket =
+    connectOnion(Onion.HOST, Onion.PORT, connectMs, user, opened)
+
+/** Eigener Weg durch Tor zu einem Onion-Dienst. */
+internal fun connectOnion(host: String, port: Int, connectMs: Int, user: ByteArray, opened: (LocalSocket) -> Unit): LocalSocket {
     val s = Tor.open()
     try {
         opened(s)
         s.soTimeout = connectMs
-        Socks5.connect(s.inputStream, s.outputStream, Onion.HOST, Onion.PORT, user)
+        Socks5.connect(s.inputStream, s.outputStream, host, port, user)
         return s
     } catch (e: TorUnavailableException) {
         shut(s)

@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Autorenew
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
@@ -180,7 +181,14 @@ fun SecurityInfoScreen(
                 icon = Icons.Default.PhonelinkLock,
                 title = "Diskrete Benachrichtigungen",
                 subtitle = "Kein Name auf dem Sperrbildschirm",
-                description = "Bei gesperrtem Bildschirm zeigt AeroxChat nur \"Neue Nachricht\" an, ohne den Namen des Absenders."
+                description = "Bei gesperrtem Bildschirm zeigt AeroxChat nur \"Neue Nachricht\" an, ohne den Namen des Absenders. Ausnahme sind Anrufe: Damit du siehst, wer anruft, steht der Name auf dem Anruf-Bildschirm. Mit \"Absender verbergen\" (Einstellungen) steht auch dort keiner."
+            )
+
+            SecurityFeatureCard(
+                icon = Icons.Default.Call,
+                title = "Anrufe",
+                subtitle = "Von Handy zu Handy über Tor",
+                description = "Das Gespräch ist Ende-zu-Ende verschlüsselt, mit neuen Schlüsseln für jeden Anruf, und läuft durch das Tor-Netz direkt zum anderen Handy. Über unseren Server geht nur das verschlüsselte Klingeln, und ihr seht gegenseitig keine IP-Adressen. Es werden immer gleich viele, gleich große Pakete verschickt, egal ob jemand spricht. Nichts wird aufgenommen. Was bleibt: Dein Internetanbieter sieht, dass du Tor benutzt, und kann am gleichmäßigen Datenstrom vermuten, dass du telefonierst. Ein Gespräch braucht etwa 2 MB je Minute, und wegen der Umwege kommt der Ton etwas verzögert an."
             )
 
             SecurityFeatureCard(

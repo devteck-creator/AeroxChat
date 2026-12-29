@@ -63,7 +63,7 @@ object Tor {
     fun start(context: Context) {
         val c = context.applicationContext
         app = c
-        if (connection != null || !(AppSettings.values.sendViaTor || Receive.viaTor)) return
+        if (connection != null || !(AppSettings.values.sendViaTor || Receive.viaTor || calling)) return
         val conn = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, service: IBinder?) {}
             override fun onServiceDisconnected(name: ComponentName?) { restartWatch() } // Android startet den Prozess neu.
@@ -91,6 +91,10 @@ object Tor {
     /** Beendet Tor sofort, damit es nach dem Notfall-Löschen nichts mehr schreibt. */
     fun kill(context: Context) {
         stop()
+        killProcess(context)
+    }
+
+    private fun killProcess(context: Context) {
         try {
             (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).runningAppProcesses
                 ?.filter { it.uid == Process.myUid() && it.processName == context.packageName + ":tor" }
@@ -148,12 +152,64 @@ object Tor {
         return TorProgress(if (percent < 100) TorProgress.Phase.STARTING else TorProgress.Phase.CONNECTING, percent, seconds, receiving)
     }
 
+    // ---- Anrufe ---------------------------------------------------------------------------------------------
+
+    /** Ein Anruf läuft oder klingelt. Er braucht Tor auch dann, wenn es in den Einstellungen aus ist. */
+    @Volatile
+    private var calling = false
+
+    fun beginCall(context: Context) {
+        calling = true
+        start(context)
+    }
+
+    @Synchronized
+    fun endCall() {
+        if (!calling) return
+        calling = false
+        if (connection != null) command(TorNode.ACTION_CALL_CLOSE)
+        app?.let { TorNode.callSocketFile(it).delete() }
+        if (!(AppSettings.values.sendViaTor || Receive.viaTor)) stop()
+    }
+
+    /** Lässt Tor eine Adresse für den Anruf [id] anlegen. Ergebnis siehe [TorNode.call]. */
+    internal fun openCall(id: String) = command(TorNode.ACTION_CALL_OPEN) { putExtra(TorNode.EXTRA_CALL, id) }
+
+    /**
+     * Der Aufbau des Anrufs [id] kommt nicht voran. Frische Verbindungen genügen dann nicht, Tor fragt nicht noch einmal nach.
+     * Deshalb beginnt es ganz neu. Den beendeten Prozess startet Android selbst wieder, solange die App ihn braucht.
+     */
+    internal fun retryCall(id: String) {
+        val c = app ?: return
+        if (connection == null || !hasNetwork()) return
+        killProcess(c)
+        Thread.sleep(300)
+        try { open().close() } catch (_: IOException) { return }
+        openCall(id)
+    }
+
+    /** Als Anrufer selbst nicht mehr zu finden: Tor meldet die Adresse frisch an. */
+    internal fun renewCall() { if (connection != null && hasNetwork()) command(TorNode.ACTION_CALL_RENEW) }
+
+    private val callForgets = GrowingGap(FORGET_GAP_MS, 30_000L)
+
+    /** Der Anrufer ist unter seiner Adresse nicht zu finden: Tor fragt sonst viertelstundenlang nicht noch einmal nach. */
+    internal fun callNotFound() {
+        if (connection != null && hasNetwork() && callForgets.due(SystemClock.elapsedRealtime())) command(TorNode.ACTION_FORGET)
+    }
+
+    private fun command(action: String, extras: Intent.() -> Unit = {}) {
+        val c = app ?: return
+        try { c.startService(Intent(c, TorNode::class.java).setAction(action).apply(extras)) } catch (_: Exception) {}
+    }
+
     /** Lässt Tor neu ansetzen: Es hält sonst minutenlang an Wegen fest, die nicht mehr gehen. */
     @Synchronized
     private fun refresh() {
         val c = app ?: return
         val now = SystemClock.elapsedRealtime()
-        if (connection == null || now - startedAt < RESTART_GAP_MS || !refreshes.due(now)) return
+        // Ein Neustart risse ein laufendes Gespräch ab.
+        if (connection == null || calling || now - startedAt < RESTART_GAP_MS || !refreshes.due(now)) return
         forgets.touch(now)
         pathWatch.begin(now)
         try { c.startService(Intent(c, TorNode::class.java).setAction(TorNode.ACTION_REFRESH)) } catch (_: Exception) {}

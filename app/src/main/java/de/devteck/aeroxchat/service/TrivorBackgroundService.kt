@@ -36,7 +36,7 @@ class TrivorBackgroundService : Service() {
     private var outboxJob: Job? = null
     private var announceJob: Job? = null
     /** Ausweise, Kontaktaufnahme, Nachrichten: getrennt, damit ein hängender Weg über Tor nicht alles andere aufhält. */
-    private val sendJobs = arrayOfNulls<Job>(3)
+    private val sendJobs = arrayOfNulls<Job>(4)
     private val outboxNow = de.devteck.aeroxchat.util.Outbox.wake
     /** Verborgene Nachrichten, die vor der Annahme eintrafen, zu der sie gehören. */
     private val early = ArrayList<EncryptedMessageEnvelope>()
@@ -276,6 +276,10 @@ class TrivorBackgroundService : Service() {
                     launchOnce(0) { Passes.distribute(applicationContext, networkClient, trivorId) }
                     launchOnce(1) { de.devteck.aeroxchat.util.Intros.tick(applicationContext, networkClient, trivorId) }
                     launchOnce(2) { sendDue() }
+                    launchOnce(3) {
+                        de.devteck.aeroxchat.call.CallLog.flush(applicationContext) // Hinweise von Anrufen bei gesperrter App
+                        de.devteck.aeroxchat.call.CallKeys.distribute(applicationContext) { to, text -> sendSilent(trivorId, to, text) }
+                    }
                     withTimeoutOrNull(TICK_MS) { outboxNow.receive() }
                 }
             }
@@ -412,6 +416,8 @@ class TrivorBackgroundService : Service() {
     /** true: gespeichert oder bewusst verworfen. */
     @Synchronized
     private fun processEnvelope(rawEnv: EncryptedMessageEnvelope): Boolean {
+        // Ein Anruf wartet nicht, bis jemand die App entsperrt.
+        if (de.devteck.aeroxchat.call.Calls.take(applicationContext, rawEnv)) return true
         synchronized(Vault.gate) {
             val dir = applicationContext.filesDir
             // Gesperrt, oder noch Älteres im Briefkasten: hinten anstellen, damit die Reihenfolge bleibt.
@@ -687,6 +693,13 @@ class TrivorBackgroundService : Service() {
                 }
                 return
             }
+            // Anruf-Schlüssel ebenso nur im Format AX5.
+            if (decodedText.startsWith(de.devteck.aeroxchat.call.CallKey.PREFIX)) {
+                if (!olderFormat) de.devteck.aeroxchat.call.CallKeys.received(applicationContext, knownContact.trivorId, decodedText)
+                    ?.let { sendSilent(deduped.recipientId, knownContact.trivorId, it) }
+                return
+            }
+            if (!olderFormat) de.devteck.aeroxchat.call.CallKeys.again(applicationContext, knownContact.trivorId)?.let { sendSilent(deduped.recipientId, knownContact.trivorId, it) }
             if (decodedText.startsWith(DeliveryPass.OK_PREFIX)) {
                 if (!olderFormat) DeliveryPass.parseOk(decodedText)?.let { LocalStorageManager.setPassAcked(applicationContext, knownContact.trivorId, it) }
                 return
@@ -752,6 +765,7 @@ class TrivorBackgroundService : Service() {
                     isVerified = true,
                     removedByPeer = false,
                     // Er fängt neu an, sein alter Ausweis gilt nicht mehr.
+                    call = null,
                     sealedSender = false, passId = 0L, passSentId = 0L, passSentAt = 0L, passAckedId = 0L,
                     lastMessage = "Möchte Sie als Kontakt hinzufügen",
                     lastMessageTime = "Gerade eben",
@@ -833,6 +847,7 @@ class TrivorBackgroundService : Service() {
                         readsV5 = false,
                         ratchet = false,
                         capsSentAt = 0L,
+                        call = null,
                         sealedSender = false, passId = 0L, passSentId = 0L, passSentAt = 0L, passAckedId = 0L,
                         removedByPeer = true,
                         lastMessage = "Entfernt",

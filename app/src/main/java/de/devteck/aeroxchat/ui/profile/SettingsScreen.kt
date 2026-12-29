@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.BatteryFull
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
@@ -268,7 +269,10 @@ fun SettingsScreen(
 
             // ---- Empfang ----
             GroupLabel("EMPFANG")
-            GroupCard { BatteryRow() }
+            GroupCard {
+                BatteryRow()
+                CallScreenRow()
+            }
 
             // ---- App-Sperre ----
             GroupLabel("APP-SPERRE")
@@ -376,12 +380,38 @@ private fun BatteryRow() {
     )
 }
 
+/** Nur zu sehen, wenn Android den Anruf-Bildschirm bei gesperrtem Handy nicht zulässt (ab Android 14 möglich). */
+@Composable
+private fun CallScreenRow() {
+    val context = LocalContext.current
+    var allowed by remember { mutableStateOf(de.devteck.aeroxchat.call.CallNotifications.fullScreenAllowed(context)) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        allowed = de.devteck.aeroxchat.call.CallNotifications.fullScreenAllowed(context)
+    }
+    if (allowed || android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+    RowDivider()
+    ActionRow(
+        icon = Icons.Default.Call,
+        title = "Anrufe bei gesperrtem Handy",
+        subtitle = "Android zeigt Anrufe bei gesperrtem Handy nur als Benachrichtigung. Hier lässt sich der ganze Bildschirm erlauben.",
+        trailing = "Aus",
+        onClick = {
+            try {
+                launcher.launch(android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:" + context.packageName)))
+            } catch (_: Exception) {
+                Toast.makeText(context, "Bitte in den Android-Einstellungen erlauben", Toast.LENGTH_LONG).show()
+            }
+        }
+    )
+}
+
 /** Stellt Tor um. Eine bestehende Verbindung wechselt sofort auf den neuen Weg. */
 internal fun changeTor(context: android.content.Context, change: (AppSettings.Values) -> AppSettings.Values) {
     val before = AppSettings.values.receiveViaTor
     AppSettings.update(context, change)
     val now = AppSettings.values
-    if (now.sendViaTor) de.devteck.aeroxchat.tor.Tor.start(context) else de.devteck.aeroxchat.tor.Tor.stop()
+    // Während eines Anrufs bleibt Tor an und geht danach von selbst aus.
+    if (now.sendViaTor || de.devteck.aeroxchat.call.Calls.isBusy) de.devteck.aeroxchat.tor.Tor.start(context) else de.devteck.aeroxchat.tor.Tor.stop()
     if (now.receiveViaTor == before) return
     de.devteck.aeroxchat.tor.Tor.modeChanged()
     de.devteck.aeroxchat.service.TrivorBackgroundService.check(renew = true)

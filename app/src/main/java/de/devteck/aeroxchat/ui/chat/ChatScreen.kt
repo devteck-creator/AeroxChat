@@ -21,6 +21,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.PickVisualMediaRequest
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.CameraAlt
@@ -290,6 +291,15 @@ fun ChatScreen(
         } else {
             Toast.makeText(context, "Mikrofon-Berechtigung erforderlich", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    val startCall: () -> Unit = {
+        voice.pause()
+        val problem = de.devteck.aeroxchat.call.Calls.start(context, contact.trivorId)
+        if (problem == null) de.devteck.aeroxchat.call.CallActivity.open(context) else Toast.makeText(context, problem, Toast.LENGTH_LONG).show()
+    }
+    val callPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startCall() else Toast.makeText(context, "Mikrofon-Berechtigung erforderlich", Toast.LENGTH_SHORT).show()
     }
 
     val startRecording: () -> Boolean = {
@@ -1054,6 +1064,23 @@ fun ChatScreen(
                                 )
                             }
                         }
+                    }
+                    if (!contact.isPending) IconButton(
+                        onClick = {
+                            when {
+                                recorder.isActive -> Toast.makeText(context, "Erst die Aufnahme beenden", Toast.LENGTH_SHORT).show()
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED -> startCall()
+                                else -> callPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Call,
+                            contentDescription = "Anrufen",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
                     IconButton(
                         onClick = { searchOpen = !searchOpen; if (!searchOpen) searchQuery = "" },

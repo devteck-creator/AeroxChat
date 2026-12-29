@@ -276,6 +276,7 @@ object Intros {
                 isPending = false, removedByPeer = false, isVerified = true, restartAsked = false, profileOwed = true,
                 lastMessage = "Chat gestartet", lastMessageTime = "Gerade eben",
                 ratchet = false, readsV4 = sealed || it.readsV4, readsV5 = sealed, capsSentAt = 0L,
+                call = null,
                 sealedSender = sealed, passSentId = 0L, passSentAt = 0L, passAckedId = 0L,
                 passId = pass?.id ?: 0L, passSig = pass?.sigB64.orEmpty(), passKeyBase64 = pass?.publicB64.orEmpty(), passSecretBase64 = pass?.secretB64.orEmpty(),
                 // Jede Version mit Einladungen bestätigt den Empfang.
@@ -444,7 +445,7 @@ object Intros {
                     it.copy(
                         name = note.name.ifBlank { it.name },
                         isPending = false, removedByPeer = false, isVerified = true, publicKeyBase64 = note.keyB64, intro = null,
-                        readsV4 = true, readsV5 = true, sealedSender = true, sendsReceipts = true, passId = 0L, passSentId = 0L, passSentAt = 0L, passAckedId = 0L,
+                        call = null, readsV4 = true, readsV5 = true, sealedSender = true, sendsReceipts = true, passId = 0L, passSentId = 0L, passSentAt = 0L, passAckedId = 0L,
                         lastMessage = "Chat gestartet", lastMessageTime = "Gerade eben"
                     )
                 }

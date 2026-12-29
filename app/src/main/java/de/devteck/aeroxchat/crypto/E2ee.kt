@@ -204,7 +204,7 @@ object E2ee {
         if (env.senderId.isBlank()) env.recipientId else if (env.longId.isNotEmpty()) env.longId else de.devteck.aeroxchat.network.WireId.of(findContact(context, env.recipientId), env.recipientId)
 
     private fun findContact(context: Context, id: String): Contact? =
-        LocalStorageManager.getContacts(context).firstOrNull { it.trivorId.trim().equals(id.trim(), ignoreCase = true) }
+        LocalStorageManager.findContact(context, id)
 
     fun hasSession(context: Context, contact: Contact): Boolean =
         contact.publicKeyBase64.isNotBlank() &&

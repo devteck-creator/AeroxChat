@@ -265,7 +265,8 @@ object LocalStorageManager {
                     passAckedId = obj.optLong("passAckedId", 0L),
                     intro = de.devteck.aeroxchat.model.Intro.fromJson(obj.optString("intro", "")),
                     restartAsked = obj.optBoolean("restartAsked", false),
-                    fullId = obj.optString("fullId", "")
+                    fullId = obj.optString("fullId", ""),
+                    call = de.devteck.aeroxchat.call.CallKey.fromJson(obj.optJSONObject("call"))
                 )
                 if (contact.id != "1" && contact.id != "2") {
                     contactsList.add(contact)
@@ -325,6 +326,7 @@ object LocalStorageManager {
                     contact.intro?.let { put("intro", it.toJson()) }
                     put("restartAsked", contact.restartAsked)
                     if (contact.fullId.isNotBlank()) put("fullId", contact.fullId)
+                    contact.call?.let { put("call", it.toJson()) }
                 }
                 jsonArray.put(obj)
             }
@@ -867,6 +869,9 @@ object LocalStorageManager {
     @Synchronized
     fun setCapsSentAt(context: Context, contactTrivorId: String, at: Long) =
         saveContacts(context, getContacts(context).map { if (it.trivorId.equals(contactTrivorId, ignoreCase = true)) it.copy(capsSentAt = at) else it })
+
+    fun findContact(context: Context, id: String): Contact? =
+        getContacts(context).firstOrNull { it.trivorId.trim().equals(id.trim(), ignoreCase = true) }
 
     @Synchronized
     fun updateContact(context: Context, trivorId: String, change: (Contact) -> Contact) {
