@@ -2,7 +2,7 @@
 
 Privater Android-Messenger von [DevTeck](https://devteck.de). Nachrichten sind Ende-zu-Ende-verschlüsselt. Der Server leitet sie nur weiter und hält sie höchstens vorübergehend im Arbeitsspeicher.
 
-Dieses Repository enthält den vollständigen Quellcode der Android-App.
+Dieses Repository enthält den vollständigen Quellcode der Android-App. Der Code des Servers liegt in [AeroxChat-Server](https://github.com/devteck-creator/AeroxChat-Server). Welcher Code auf dem Server von DevTeck läuft, lässt sich von außen nicht prüfen. Die Verschlüsselung ist deshalb so gebaut, dass sie dem Server nicht vertrauen muss.
 
 ## Verschlüsselung
 
@@ -16,6 +16,10 @@ Dieses Repository enthält den vollständigen Quellcode der Android-App.
 - **Anmeldung am Server:** Signatur je Anfrage, ohne Konto und Passwort. Beschreibung: [`docs/server-auth-spec.md`](docs/server-auth-spec.md)
 
 Die App wurde bisher nicht von unabhängiger Stelle geprüft.
+
+## Sicherheitslücke gefunden?
+
+Bitte nicht öffentlich als Issue melden, sondern über „Report a vulnerability“ im Reiter „Security“ dieses Repositorys.
 
 ## Selbst bauen
 
