@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.core.content.edit
 import de.devteck.aeroxchat.model.ChatMessage
 import de.devteck.aeroxchat.model.Contact
+import de.devteck.aeroxchat.security.PinRecord
+import de.devteck.aeroxchat.security.PinRecord.Slot
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -20,94 +22,65 @@ object LocalStorageManager {
         de.devteck.aeroxchat.crypto.SecureFileStore.writeAtomically(file, content.toByteArray(Charsets.UTF_8), durable = true)
     }
 
-    /** Speichert die PIN nur noch als Hash mit Salt. `null` oder leer deaktiviert die Sperre. */
+    private fun securityFile(context: Context) = File(context.filesDir, SECURITY_FILE_NAME)
+
+    private fun readPins(context: Context): PinRecord = try {
+        val file = securityFile(context)
+        if (file.exists()) PinRecord(JSONObject(file.readText())) else PinRecord()
+    } catch (_: Exception) {
+        PinRecord()
+    }
+
+    /** Speichert die PIN nur als Hash mit Salt, gebunden an den Keystore. `null` oder leer deaktiviert die Sperre. */
     @Synchronized
     fun saveAppPin(context: Context, pin: String?, keepEmergency: Boolean = false) {
-        val file = File(context.filesDir, SECURITY_FILE_NAME)
         try {
-            val obj = JSONObject()
-            if (keepEmergency && !pin.isNullOrBlank()) copyEmergencyFields(readSecurityFile(file), obj)
+            val pins = PinRecord()
             if (!pin.isNullOrBlank()) {
-                val h = de.devteck.aeroxchat.security.PinHasher.hash(pin)
-                obj.put("v", 2)
-                obj.put("salt", h.saltB64)
-                obj.put("hash", h.hashB64)
-                obj.put("iter", h.iterations)
-                obj.put("len", pin.length)
+                if (keepEmergency) readPins(context).copy(Slot.EMERGENCY, pins)
+                pins.set(Slot.NORMAL, pin)
             }
-            writeFileAtomically(file, obj.toString())
+            writeFileAtomically(securityFile(context), pins.json.toString())
         } catch (e: Exception) {
             android.util.Log.w("LocalStorage", "PIN konnte nicht gespeichert werden")
+        }
+    }
+
+    /** Bindet die PIN früherer Versionen an den Keystore, ohne dass sie jemand eingeben muss. */
+    @Synchronized
+    fun bindPins(context: Context) {
+        try {
+            val pins = readPins(context)
+            if (pins.bindAll()) writeFileAtomically(securityFile(context), pins.json.toString())
+        } catch (_: Exception) {
         }
     }
 
     @Synchronized
     fun hasAppPin(context: Context): Boolean = getAppPinLength(context) > 0
 
-    private val EMERGENCY_KEYS = listOf("emSalt", "emHash", "emIter", "emLen")
-
-    private fun readSecurityFile(file: File): JSONObject = try {
-        if (file.exists()) JSONObject(file.readText()) else JSONObject()
-    } catch (_: Exception) {
-        JSONObject()
-    }
-
-    private fun copyEmergencyFields(from: JSONObject, to: JSONObject) {
-        EMERGENCY_KEYS.forEach { k -> if (from.has(k)) to.put(k, from.get(k)) }
-    }
-
     /** Ob eine Notfall-PIN gesetzt ist. */
     @Synchronized
-    fun hasEmergencyPin(context: Context): Boolean =
-        readSecurityFile(File(context.filesDir, SECURITY_FILE_NAME)).optString("emHash", "").isNotBlank()
+    fun hasEmergencyPin(context: Context): Boolean = readPins(context).has(Slot.EMERGENCY)
 
     /** Speichert die Notfall-PIN als Hash. Ändert die normale PIN, geht die Notfall-PIN verloren. */
     @Synchronized
     fun setEmergencyPin(context: Context, pin: String?) {
-        val file = File(context.filesDir, SECURITY_FILE_NAME)
-        val obj = readSecurityFile(file)
-        if (obj.optString("hash", "").isBlank()) return // ohne normale PIN keine Notfall-PIN
-        EMERGENCY_KEYS.forEach { obj.remove(it) }
-        if (!pin.isNullOrBlank()) {
-            val h = de.devteck.aeroxchat.security.PinHasher.hash(pin)
-            obj.put("emSalt", h.saltB64)
-            obj.put("emHash", h.hashB64)
-            obj.put("emIter", h.iterations)
-            obj.put("emLen", pin.length)
-        }
-        writeFileAtomically(file, obj.toString())
+        val pins = readPins(context)
+        if (!pins.has(Slot.NORMAL)) return // ohne normale PIN keine Notfall-PIN
+        if (pin.isNullOrBlank()) pins.clear(Slot.EMERGENCY) else pins.set(Slot.EMERGENCY, pin)
+        writeFileAtomically(securityFile(context), pins.json.toString())
     }
 
     /** Prüft, ob die eingegebene PIN die Notfall-PIN ist. */
     @Synchronized
-    fun isEmergencyPin(context: Context, entered: String): Boolean {
-        val obj = readSecurityFile(File(context.filesDir, SECURITY_FILE_NAME))
-        val hash = obj.optString("emHash", "")
-        if (hash.isBlank()) return false
-        return de.devteck.aeroxchat.security.PinHasher.verify(
-            entered,
-            de.devteck.aeroxchat.security.PinHasher.Hashed(
-                obj.optString("emSalt", ""), hash,
-                obj.optInt("emIter", de.devteck.aeroxchat.security.PinHasher.DEFAULT_ITERATIONS)
-            )
-        )
-    }
+    fun isEmergencyPin(context: Context, entered: String): PinRecord.Check = readPins(context).check(Slot.EMERGENCY, entered)
 
     /** Länge der gespeicherten PIN (für die Punkte-Anzeige), 0 wenn keine PIN gesetzt ist. */
     @Synchronized
     fun getAppPinLength(context: Context): Int {
-        val file = File(context.filesDir, SECURITY_FILE_NAME)
-        if (!file.exists()) return 0
-        return try {
-            val obj = JSONObject(file.readText())
-            when {
-                obj.optString("hash", "").isNotBlank() -> obj.optInt("len", 4)
-                obj.optString("pin", "").isNotBlank() -> obj.optString("pin").length
-                else -> 0
-            }
-        } catch (_: Exception) {
-            0
-        }
+        val pins = readPins(context)
+        return if (pins.has(Slot.NORMAL)) pins.json.optInt(Slot.NORMAL.len, 4) else pins.json.optString("pin", "").length
     }
 
     /**
@@ -115,32 +88,13 @@ object LocalStorageManager {
      * erfolgreichen Entsperren automatisch auf den Hash umgestellt.
      */
     @Synchronized
-    fun verifyAppPin(context: Context, entered: String): Boolean {
-        val file = File(context.filesDir, SECURITY_FILE_NAME)
-        if (!file.exists()) return false
-        return try {
-            val obj = JSONObject(file.readText())
-            val hash = obj.optString("hash", "")
-            if (hash.isNotBlank()) {
-                de.devteck.aeroxchat.security.PinHasher.verify(
-                    entered,
-                    de.devteck.aeroxchat.security.PinHasher.Hashed(
-                        obj.optString("salt", ""),
-                        hash,
-                        obj.optInt("iter", de.devteck.aeroxchat.security.PinHasher.DEFAULT_ITERATIONS)
-                    )
-                )
-            } else {
-                val legacy = obj.optString("pin", "")
-                val ok = legacy.isNotBlank() && java.security.MessageDigest.isEqual(
-                    legacy.toByteArray(), entered.toByteArray()
-                )
-                if (ok) saveAppPin(context, entered, keepEmergency = true)
-                ok
-            }
-        } catch (_: Exception) {
-            false
-        }
+    fun verifyAppPin(context: Context, entered: String): PinRecord.Check {
+        val pins = readPins(context)
+        if (pins.has(Slot.NORMAL)) return pins.check(Slot.NORMAL, entered)
+        val legacy = pins.json.optString("pin", "")
+        if (legacy.isBlank() || !java.security.MessageDigest.isEqual(legacy.toByteArray(), entered.toByteArray())) return PinRecord.Check.WRONG
+        saveAppPin(context, entered, keepEmergency = true)
+        return PinRecord.Check.OK
     }
 
     @Synchronized

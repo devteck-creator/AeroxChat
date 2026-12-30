@@ -31,6 +31,7 @@ object EmergencyWipe {
         de.devteck.aeroxchat.tor.Tor.kill(app)
         try { SecureFileStore.deleteKey() } catch (_: Exception) {}
         try { de.devteck.aeroxchat.crypto.Vault.forget(); de.devteck.aeroxchat.crypto.VaultKeys.deleteKey() } catch (_: Exception) {}
+        de.devteck.aeroxchat.security.PinKey.deleteKey()
         try { CryptoManager.deleteIdentity(app) } catch (_: Exception) {}
         try { NotificationManagerCompat.from(app).cancelAll() } catch (_: Exception) {}
         LocalStorageManager.invalidateCache()

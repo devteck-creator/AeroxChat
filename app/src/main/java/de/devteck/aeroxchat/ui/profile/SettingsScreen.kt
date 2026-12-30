@@ -1004,7 +1004,7 @@ private fun EmergencyPinRow() {
                         val problem = de.devteck.aeroxchat.security.EmergencyPin.validate(
                             newPin = pin,
                             normalPinLength = LocalStorageManager.getAppPinLength(context),
-                            sameAsNormalPin = pin.isNotEmpty() && LocalStorageManager.verifyAppPin(context, pin)
+                            sameAsNormalPin = pin.isNotEmpty() && LocalStorageManager.verifyAppPin(context, pin) == de.devteck.aeroxchat.security.PinRecord.Check.OK
                         )
                         if (problem != null) {
                             error = problem

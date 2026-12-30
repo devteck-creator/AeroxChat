@@ -35,6 +35,13 @@ object PinHasher {
         }
     }
 
+    /** Der Hash von [pin] mit Salt und Runden von [stored], null bei kaputten Angaben. */
+    fun rehash(pin: String, stored: Hashed): String? = try {
+        Base64.getEncoder().encodeToString(derive(pin, Base64.getDecoder().decode(stored.saltB64), stored.iterations))
+    } catch (_: Exception) {
+        null
+    }
+
     private fun newSalt(): ByteArray = ByteArray(SALT_BYTES).also { SecureRandom().nextBytes(it) }
 
     private fun derive(pin: String, salt: ByteArray, iterations: Int): ByteArray {

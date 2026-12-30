@@ -5,6 +5,7 @@ import de.devteck.aeroxchat.crypto.CryptoManager
 import okhttp3.Interceptor
 import okhttp3.Response
 import okio.buffer
+import java.io.IOException
 import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.PublicKey
@@ -80,18 +81,17 @@ object RequestSigner {
 }
 
 /**
- * OkHttp-Interceptor: hängt die Signatur-Header an. Ist noch keine Identität vorhanden
- * (vor der Registrierung) oder schlägt das Signieren fehl, geht die Anfrage unverändert raus.
- * Ältere Server ignorieren die zusätzlichen Header.
+ * OkHttp-Interceptor: hängt die Signatur-Header an. Fehlt der Schlüssel oder schlägt das Signieren fehl, geht die Anfrage
+ * gar nicht raus: Der Server lehnt sie ohne Signatur ohnehin ab und bekäme nur den Inhalt zu sehen.
  */
-class SigningInterceptor : Interceptor {
+class SigningInterceptor(private val loadKey: () -> java.security.KeyPair? = { CryptoManager.getKeyPair() }) : Interceptor {
 
     @Volatile
     private var cachedKeyPair: java.security.KeyPair? = null
 
     private fun keyPair(): java.security.KeyPair? {
         cachedKeyPair?.let { return it }
-        val kp = CryptoManager.getKeyPair() ?: return null
+        val kp = loadKey() ?: return null
         cachedKeyPair = kp
         return kp
     }
@@ -103,7 +103,7 @@ class SigningInterceptor : Interceptor {
         if (path.endsWith("/version")) return chain.proceed(original)
 
         val signed = try {
-            val kp = keyPair() ?: return chain.proceed(original)
+            val kp = keyPair() ?: throw IOException("Kein Schlüssel zum Signieren")
             val id = AeroxId.fullFromPublicKeyBytes(kp.public.encoded)
 
             // Nur den Hash bilden, ohne den (bei Medien großen) Inhalt im Speicher zu sammeln.
@@ -125,13 +125,16 @@ class SigningInterceptor : Interceptor {
             original.newBuilder()
                 .header(RequestSigner.HEADER_VERSION, RequestSigner.VERSION)
                 .header(RequestSigner.HEADER_ID, id)
-                .header(RequestSigner.HEADER_PUB, CryptoManager.getPublicKeyBase64(kp.public))
+                .header(RequestSigner.HEADER_PUB, Base64.getEncoder().encodeToString(kp.public.encoded))
                 .header(RequestSigner.HEADER_TS, ts.toString())
                 .header(RequestSigner.HEADER_NONCE, nonce)
                 .header(RequestSigner.HEADER_SIG, RequestSigner.sign(kp.private, canonical))
                 .build()
-        } catch (_: Exception) {
-            original
+        } catch (e: IOException) {
+            throw e
+        } catch (e: Exception) {
+            // Als IOException, damit OkHttp sie wie einen Netzfehler meldet und niemand abstürzt.
+            throw IOException("Anfrage nicht signiert: ${e.javaClass.simpleName}")
         }
         return chain.proceed(signed)
     }

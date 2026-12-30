@@ -160,7 +160,7 @@ fun SecurityInfoScreen(
                 icon = Icons.Default.Lock,
                 title = "App-Sperre mit PIN",
                 subtitle = "Gehasht, Wartezeiten, Auto-Löschen",
-                description = "Die PIN wird nur als Hash mit Salt gespeichert. Die App sperrt sich nach einstellbarer Zeit im Hintergrund erneut. Ab dem dritten Fehlversuch gibt es Wartezeiten, beim siebten Fehlversuch werden alle Chats, Kontakte, Medien, Schlüssel und deine Aerox-ID unwiderruflich gelöscht."
+                description = "Die PIN wird nur als Hash mit Salt gespeichert, gebunden an einen Schlüssel im Android-Keystore. Eine Kopie der Datei reicht deshalb nicht, um sie zu erraten. Die App sperrt sich nach einstellbarer Zeit im Hintergrund erneut. Ab dem dritten Fehlversuch gibt es Wartezeiten, beim siebten Fehlversuch werden alle Chats, Kontakte, Medien, Schlüssel und deine Aerox-ID unwiderruflich gelöscht."
             )
 
             SecurityFeatureCard(

@@ -73,6 +73,7 @@ class MainActivity : ComponentActivity() {
             // Entschlüsselte Zwischendateien aus der letzten Sitzung entfernen.
             val appContext = applicationContext
             Thread {
+                LocalStorageManager.bindPins(appContext)
                 LocalStorageManager.migrateToEncryptedStorage(appContext)
                 LocalStorageManager.clearCachedMedia(appContext)
             }.start()

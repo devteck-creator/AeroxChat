@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import de.devteck.aeroxchat.security.PinRecord
 import de.devteck.aeroxchat.ui.theme.*
 import de.devteck.aeroxchat.util.LocalStorageManager
 import kotlinx.coroutines.delay
@@ -27,15 +28,16 @@ import kotlin.time.Duration.Companion.seconds
 @Composable
 fun AppLockScreen(
     pinLength: Int,
-    verifyPin: (String) -> Boolean,
+    verifyPin: (String) -> PinRecord.Check,
     onUnlocked: () -> Unit,
     /** Prüft, ob die Eingabe die Notfall-PIN ist. Dann wird [onEmergency] aufgerufen statt zu entsperren. */
-    isEmergencyPin: (String) -> Boolean = { false },
+    isEmergencyPin: (String) -> PinRecord.Check = { PinRecord.Check.WRONG },
     onEmergency: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var enteredPin by remember { mutableStateOf("") }
     var showError by remember { mutableStateOf(false) }
+    var unavailable by remember { mutableStateOf(false) }
     var wrongAttempts by remember { mutableIntStateOf(LocalStorageManager.getWrongPinAttempts(context)) }
     var lockoutUntil by remember { mutableLongStateOf(LocalStorageManager.getLockoutUntil(context)) }
     var remainingSeconds by remember { mutableLongStateOf(0L) }
@@ -144,6 +146,14 @@ fun AppLockScreen(
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
                 )
+            } else if (unavailable) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = "Die PIN lässt sich gerade nicht prüfen. Das zählt nicht als Fehlversuch. Hilft es nicht, starte dein Handy neu.",
+                    fontSize = 13.sp,
+                    color = AppError,
+                    textAlign = TextAlign.Center
+                )
             } else if (showError) {
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
@@ -207,14 +217,22 @@ fun AppLockScreen(
                                             if (remainingSeconds == 0L && enteredPin.length < 6) {
                                                 enteredPin += label
                                                 showError = false
-                                                if (enteredPin.length >= pinLength && verifyPin(enteredPin)) {
+                                                unavailable = false
+                                                val full = enteredPin.length >= pinLength
+                                                val normal = if (full) verifyPin(enteredPin) else PinRecord.Check.WRONG
+                                                val emergency = if (full && normal == PinRecord.Check.WRONG) isEmergencyPin(enteredPin) else PinRecord.Check.WRONG
+                                                if (normal == PinRecord.Check.OK) {
                                                     LocalStorageManager.setWrongPinAttempts(context, 0)
                                                     LocalStorageManager.setLockoutUntil(context, 0L)
                                                     onUnlocked()
-                                                } else if (enteredPin.length >= pinLength && isEmergencyPin(enteredPin)) {
+                                                } else if (emergency == PinRecord.Check.OK) {
                                                     // Kein Hinweis, kein Zähler: die App schließt sich einfach.
                                                     onEmergency()
-                                                } else if (enteredPin.length >= pinLength) {
+                                                } else if (normal == PinRecord.Check.UNAVAILABLE || emergency == PinRecord.Check.UNAVAILABLE) {
+                                                    // Der Keystore antwortet nicht: Nie als Fehlversuch zählen, sonst löscht sich die App von selbst.
+                                                    unavailable = true
+                                                    enteredPin = ""
+                                                } else if (full) {
                                                     val newAttempts = wrongAttempts + 1
                                                     wrongAttempts = newAttempts
                                                     LocalStorageManager.setWrongPinAttempts(context, newAttempts)
