@@ -187,8 +187,15 @@ fun SecurityInfoScreen(
             SecurityFeatureCard(
                 icon = Icons.Default.Call,
                 title = "Anrufe",
-                subtitle = "Von Handy zu Handy über Tor",
-                description = "Das Gespräch ist Ende-zu-Ende verschlüsselt, mit neuen Schlüsseln für jeden Anruf, und läuft durch das Tor-Netz direkt zum anderen Handy. Über unseren Server geht nur das verschlüsselte Klingeln, und ihr seht gegenseitig keine IP-Adressen. Es werden immer gleich viele, gleich große Pakete verschickt, egal ob jemand spricht. Nichts wird aufgenommen. Was bleibt: Dein Internetanbieter sieht, dass du Tor benutzt, und kann am gleichmäßigen Datenstrom vermuten, dass du telefonierst. Ein Gespräch braucht etwa 2 MB je Minute, und wegen der Umwege kommt der Ton etwas verzögert an."
+                subtitle = "Verschlüsselt von Handy zu Handy",
+                description = "Das Gespräch ist Ende-zu-Ende verschlüsselt, mit neuen Schlüsseln für jeden Anruf, und läuft ab Werk durch das Tor-Netz direkt zum anderen Handy. Über unseren Server geht dabei nur das verschlüsselte Klingeln, und ihr seht gegenseitig keine IP-Adressen. Es werden immer gleich viele, gleich große Pakete verschickt, egal ob jemand spricht. Nichts wird aufgenommen. Was bleibt: Dein Internetanbieter sieht, dass du Tor benutzt, und kann am gleichmäßigen Datenstrom vermuten, dass du telefonierst. Ein Gespräch braucht etwa 2 MB je Minute, und wegen der Umwege kommt der Ton etwas verzögert an."
+            )
+
+            SecurityFeatureCard(
+                icon = Icons.Default.Dns,
+                title = "Anrufe über den Server",
+                subtitle = "Ab Werk aus, nur wenn ihr es beide wollt",
+                description = "Schaltet ihr es beide ein (Einstellungen, Tor & Bridges), reicht unser Server die verschlüsselten Pakete zwischen euren Handys weiter, statt dass sie durch Tor gehen. Mithören kann er nicht, die Schlüssel haben nur eure Handys. Er sieht aber eure beiden IP-Adressen, wann ihr telefoniert und wie lange, und kann daran erkennen, wer mit wem spricht. Gespeichert wird davon nichts. Schaltest du Tor aus, ist dieser Weg mit eingeschaltet. Von selbst wechselt die App nie dorthin. Auf dem Anruf-Bildschirm steht immer, welchen Weg ein Gespräch nimmt."
             )
 
             SecurityFeatureCard(

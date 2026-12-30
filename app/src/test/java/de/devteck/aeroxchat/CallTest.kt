@@ -151,6 +151,36 @@ class CallTest {
         }
     }
 
+    private fun relayOffer(o: CallSignal = offer()) = o.copy(onion = "", relay = b64(rnd(32)))
+
+    @Test fun signal_overTheServer_exactlyOneWay() {
+        val o = relayOffer()
+        assertEquals(o, CallSignal.open(CallSignal.seal(o, root, a, b, "m"), root, a, b, "m"))
+        listOf(o.copy(relay = ""), o.copy(relay = b64(rnd(31))), o.copy(relay = "???")).forEach {
+            assertNull(CallSignal.open(CallSignal.seal(it, root, a, b, "m"), root, a, b, "m"))
+        }
+        // Beides zugleich schreibt die App nie. Eine ältere Version findet hier keine Tor-Adresse und übergeht das Angebot.
+        assertEquals("", CallSignal.open(CallSignal.seal(o.copy(onion = "a".repeat(56)), root, a, b, "m"), root, a, b, "m")!!.onion)
+    }
+
+    /** Das Tor-Angebot muss sich mit Version 2.12.0 vertragen. */
+    @Test fun transcript_staysTheSameForTor_andCoversTheRoom() {
+        val o = offer()
+        assertEquals("AXC1|$a|$b|${o.callId}|${o.key}|${o.onion}", String(o.transcript(a, b)))
+        val r = relayOffer(o)
+        assertEquals("AXC1|$a|$b|${o.callId}|${o.key}||${r.relay}", String(r.transcript(a, b)))
+    }
+
+    /** Beide rufen gleichzeitig an, ein Klingeln kommt erst nach dem Gespräch an: Dafür darf es nicht mehr klingeln. */
+    @Test fun lateRing_ofTheOtherCall_isDropped_butCallingBackRings() {
+        val began = 1_000_000L
+        assertTrue(CallSignal.isLeftover(a to began, a, began - 5_000))
+        assertFalse("ruft nach dem Gespräch zurück", CallSignal.isLeftover(a to began, a, began + 3_000))
+        assertFalse("ein anderer Kontakt", CallSignal.isLeftover(a to began, b, began - 5_000))
+        assertFalse("seine Uhr geht falsch", CallSignal.isLeftover(a to began, a, began - 3_600_000))
+        assertFalse(CallSignal.isLeftover(null, a, began))
+    }
+
     // ---- Verschlüsselung -------------------------------------------------------------------------------------
 
     private class Pair2(val caller: CallCrypto.Caller, val callee: CallCrypto.Callee)
@@ -392,6 +422,25 @@ class CallTest {
         until { t.got.size == 110 }
         t.close()
         until { t.host.count == 0 && t.guest.count == 0 }
+    }
+
+    /** Dasselbe Gespräch über Tor und über den Server: zwei Schlüssel, jedes Paket kommt genau einmal an. */
+    @Test fun link_waysWithDifferentKeys() {
+        val got = ConcurrentLinkedQueue<Int>(); val back = ConcurrentLinkedQueue<Int>()
+        val host = CallLink({ s, _ -> back.add(s) }); val guest = CallLink({ s, _ -> got.add(s) })
+        val server = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
+        repeat(2) {
+            val p = pair()
+            val g = wire(Socket(server.inetAddress, server.localPort)); val h = wire(server.accept())
+            thread(isDaemon = true) { host.run(h, CallLink.welcome(h, p.caller)!!) }
+            assertTrue(CallLink.greet(g, p.callee))
+            thread(isDaemon = true) { guest.run(g, p.callee.session) }
+        }
+        until { host.count == 2 && guest.count == 2 }
+        repeat(100) { host.send(packet()); guest.send(packet()); Thread.sleep(2) }
+        until { got.size == 100 && back.size == 100 }
+        assertEquals(2, host.count)
+        host.close(); guest.close(); server.close()
     }
 
     @Test fun link_closesSparePathsAfterAWhile() {

@@ -24,6 +24,11 @@ object AppSettings {
         val sendViaTor: Boolean = true,
         /** Auch Empfangen und Anmelden laufen über Tor. Setzt [sendViaTor] voraus, sonst zeigte das Senden die IP-Adresse doch. */
         val receiveViaTor: Boolean = false,
+        /**
+         * Anrufe laufen über den eigenen Server, wenn der Kontakt das auch eingeschaltet hat. Der Server sieht dabei die IP-Adresse.
+         * Deshalb nie zusammen mit [receiveViaTor].
+         */
+        val callsViaServer: Boolean = false,
         /** Wie Tor mit Sperren im Netz umgeht. */
         val bridgeMode: BridgeMode = BridgeMode.AUTO,
         /** Selbst eingetragene Bridges, nur bei [BridgeMode.OWN] benutzt. */
@@ -34,8 +39,10 @@ object AppSettings {
         /** Darstellung: 0 = wie das System, 1 = hell, 2 = dunkel. */
         val themeMode: Int = THEME_DARK
     ) {
-        fun withSendViaTor(on: Boolean) = copy(sendViaTor = on, receiveViaTor = receiveViaTor && on)
-        fun withReceiveViaTor(on: Boolean) = copy(sendViaTor = sendViaTor || on, receiveViaTor = on)
+        /** Wer Tor ausschaltet, telefoniert auch ohne Tor. Der Dialog davor sagt das. */
+        fun withSendViaTor(on: Boolean) = copy(sendViaTor = on, receiveViaTor = receiveViaTor && on, callsViaServer = !on)
+        fun withReceiveViaTor(on: Boolean) = copy(sendViaTor = sendViaTor || on, receiveViaTor = on, callsViaServer = callsViaServer && !on)
+        fun withCallsViaServer(on: Boolean) = copy(callsViaServer = on && !receiveViaTor)
     }
 
     const val THEME_SYSTEM = 0
@@ -75,6 +82,7 @@ object AppSettings {
         put("hideNotificationNames", v.hideNotificationNames)
         put("sendViaTor", v.sendViaTor)
         put("receiveViaTor", v.receiveViaTor)
+        put("callsViaServer", v.callsViaServer)
         put("bridgeMode", v.bridgeMode.name)
         put("ownBridges", v.ownBridges.joinToString("\n"))
         put("batteryAsked", v.batteryAsked)
@@ -95,6 +103,7 @@ object AppSettings {
             hideNotificationNames = o.optBoolean("hideNotificationNames", false),
             sendViaTor = o.optBoolean("sendViaTor", true) || o.optBoolean("receiveViaTor", false),
             receiveViaTor = o.optBoolean("receiveViaTor", false),
+            callsViaServer = o.optBoolean("callsViaServer", false) && !o.optBoolean("receiveViaTor", false),
             bridgeMode = if (mode == BridgeMode.OWN && own.isEmpty()) BridgeMode.ALWAYS else mode,
             ownBridges = own,
             batteryAsked = o.optBoolean("batteryAsked", false),

@@ -26,15 +26,25 @@ data class CallSignal(
     val at: Long,
     /** Nur bei [Type.OFFER]: einmaliger öffentlicher Schlüssel und Tor-Adresse des Anrufers. */
     val key: String = "",
-    val onion: String = ""
+    val onion: String = "",
+    /** Statt [onion]: Raumnummer auf dem eigenen Server, siehe [RelayPipe]. Es ist immer genau eines von beiden. */
+    val relay: String = ""
 ) {
     enum class Type { OFFER, CANCEL, DECLINE, BUSY }
 
     /** Alles, worauf sich beide Seiten beim Verbinden festlegen. */
     fun transcript(callerId: String, calleeId: String): ByteArray =
-        listOf("AXC1", CallKey.norm(callerId), CallKey.norm(calleeId), callId, key, onion).joinToString("|").toByteArray()
+        (listOf("AXC1", CallKey.norm(callerId), CallKey.norm(calleeId), callId, key, onion) + (if (relay.isEmpty()) emptyList() else listOf(relay)))
+            .joinToString("|").toByteArray()
+
+    /** Bis 2.12.0 kennt die App nur [onion] und übergeht alles andere. */
+    private fun hasOneWay(): Boolean = if (relay.isEmpty()) ONION.matches(onion) else onion.isEmpty() && Base64.getDecoder().decode(relay).size == RelayPipe.TOKEN
 
     companion object {
+        /** Wurde ein Klingeln von [at] schon losgeschickt, bevor das letzte Gespräch mit demselben Kontakt begann? */
+        fun isLeftover(talk: Pair<String, Long>?, contactId: String, at: Long): Boolean =
+            talk != null && talk.first == contactId && talk.second - at in 0..60_000L
+
         /** Art im Inneren der Hülle. Außen steht wie immer nur „text“. */
         const val MSG_TYPE = "call"
         private const val PREFIX = "AXC1:"
@@ -45,7 +55,7 @@ data class CallSignal(
 
         fun seal(s: CallSignal, root: ByteArray, sender: String, recipient: String, messageId: String): String {
             val json = JSONObject().put("t", s.type.name).put("c", s.callId).put("at", s.at)
-            if (s.type == Type.OFFER) json.put("k", s.key).put("o", s.onion)
+            if (s.type == Type.OFFER) json.put("k", s.key).apply { if (s.relay.isEmpty()) put("o", s.onion) else put("r", s.relay) }
             val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
             val c = CallCrypto.gcm(Cipher.ENCRYPT_MODE, key(root, sender), iv, aad(sender, recipient, messageId))
             return PREFIX + Base64.getEncoder().encodeToString(iv + c.doFinal(json.toString().toByteArray()))
@@ -61,8 +71,8 @@ data class CallSignal(
             val raw = Base64.getDecoder().decode(payload.substring(PREFIX.length))
             val c = CallCrypto.gcm(Cipher.DECRYPT_MODE, key(root, sender), raw.copyOf(12), aad(sender, recipient, messageId))
             val o = JSONObject(String(c.doFinal(raw, 12, raw.size - 12)))
-            val s = CallSignal(Type.valueOf(o.getString("t")), o.getString("c"), o.getLong("at"), o.optString("k"), o.optString("o"))
-            s.takeIf { Base64.getDecoder().decode(it.callId).size == 16 && (it.type != Type.OFFER || ONION.matches(it.onion)) }
+            val s = CallSignal(Type.valueOf(o.getString("t")), o.getString("c"), o.getLong("at"), o.optString("k"), o.optString("o"), o.optString("r"))
+            s.takeIf { Base64.getDecoder().decode(it.callId).size == 16 && (it.type != Type.OFFER || it.hasOneWay()) }
         } catch (_: Exception) {
             null
         }

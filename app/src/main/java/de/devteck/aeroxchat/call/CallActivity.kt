@@ -188,7 +188,11 @@ private fun CallScreen(ui: Calls.Ui, showName: Boolean, onAccept: () -> Unit) {
             val tint = if (ui.checked) AppSuccess else AppWarning
             Icon(if (ui.checked) Icons.Default.VerifiedUser else Icons.Default.Lock, null, tint = tint, modifier = Modifier.size(15.dp))
             Text(
-                if (ui.checked) "Verschlüsselt und geprüft, über Tor" else "Verschlüsselt über Tor, noch nicht geprüft",
+                (if (ui.checked) "Verschlüsselt und geprüft" else "Verschlüsselt, noch nicht geprüft") + when (ui.viaServer) {
+                    true -> " · über den Server"
+                    false -> " · über Tor"
+                    null -> ""
+                },
                 color = tint, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp)
             )
         }

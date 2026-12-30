@@ -9,13 +9,13 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-/** Eine Verbindung durch Tor. [close] muss auch wartendes Lesen und Schreiben beenden. */
+/** Eine Verbindung zum anderen Handy. [close] muss auch wartendes Lesen und Schreiben beenden. */
 internal class Wire(val input: InputStream, val output: OutputStream, private val closer: () -> Unit) : Closeable {
     override fun close() = closer()
 }
 
 /**
- * Die Wege eines Gesprächs. Jedes Paket geht über alle, das schnellste Exemplar zählt: Einzelne Wege durch Tor stocken
+ * Die Wege eines Gesprächs. Jedes Paket geht über alle, das schnellste Exemplar zählt: Einzelne Wege stocken
  * manchmal sekundenlang, selten zwei zugleich. Ohne Android-Klassen, per Unit-Test geprüft.
  */
 internal class CallLink(
@@ -111,8 +111,13 @@ internal class CallLink(
             paths.toList() to nextSeq++
         }
         if (targets.isEmpty()) return
-        val frame = targets[0].session.seal(seq, packet.encode())
-        targets.forEach { while (!it.queue.offer(frame)) it.queue.poll() }
+        val plain = packet.encode()
+        // Meist gehören alle Wege zu demselben Schlüssel. Kam der Anruf über Tor und über den Server an, können es zwei sein.
+        val frames = HashMap<CallSession, ByteArray>(2)
+        targets.forEach { p ->
+            val frame = frames.getOrPut(p.session) { p.session.seal(seq, plain) }
+            while (!p.queue.offer(frame)) p.queue.poll()
+        }
     }
 
     /** Schließt Wege, auf denen nichts mehr kommt. */

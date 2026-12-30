@@ -149,7 +149,7 @@ fun SettingsScreen(
             onDismissRequest = { confirmTorOff = false },
             containerColor = AppSurface,
             title = { Text("Tor ausschalten?") },
-            text = { Text("Beim Senden sieht der Server dann deine IP-Adresse. Ein manipulierter Server könnte daran erraten, von wem eine Nachricht kommt. Der Inhalt bleibt Ende-zu-Ende verschlüsselt." + (if (s.receiveViaTor) " Auch der Empfang läuft dann nicht mehr über Tor." else "") + "\n\nSperrt dein Netz Tor, versuch vorher „Tor-Sperren umgehen“.") },
+            text = { Text("Beim Senden sieht der Server dann deine IP-Adresse. Ein manipulierter Server könnte daran erraten, von wem eine Nachricht kommt. Der Inhalt bleibt Ende-zu-Ende verschlüsselt." + (if (s.receiveViaTor) " Auch der Empfang läuft dann nicht mehr über Tor." else "") + "\n\nAnrufe laufen dann über den Server, wenn dein Kontakt das auch erlaubt hat. Er kann sie nicht mithören, sieht aber eure IP-Adressen und wann ihr wie lange telefoniert. Ändern kannst du das mit „Anrufe über den Server“.\n\nSperrt dein Netz Tor, versuch vorher „Tor-Sperren umgehen“.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmTorOff = false
@@ -340,7 +340,9 @@ private fun TorPage(onTurnOff: () -> Unit) {
     }
     GroupLabel("BRIDGES")
     GroupCard { BridgeRow() }
-    Hint("Gespräche laufen immer über Tor, auch wenn beide Schalter aus sind. Dein Gesprächspartner erfährt deine IP-Adresse so nicht.")
+    GroupLabel("ANRUFE")
+    GroupCard { CallsViaServerRow() }
+    Hint("Anrufe laufen über Tor, auch wenn Senden und Empfangen über Tor aus sind. Über den Server laufen sie nur, wenn ihr das beide eingeschaltet habt. Deine IP-Adresse erfährt dein Gesprächspartner in keinem Fall.")
 }
 
 @Composable
@@ -530,6 +532,47 @@ private fun ReceiveViaTorRow() {
                     confirm = false
                     changeTor(context) { it.withReceiveViaTor(!on) }
                 }) { Text(if (on) "Ausschalten" else "Einschalten", color = if (on) AppError else AppAccent) }
+            },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Abbrechen", color = AppTextMuted) } }
+        )
+    }
+}
+
+/** Schnellerer, aber weniger verborgener Weg für Anrufe. */
+@Composable
+private fun CallsViaServerRow() {
+    val context = LocalContext.current
+    val s = AppSettings.values
+    var confirm by remember { mutableStateOf(false) }
+    SwitchRow(
+        icon = Icons.Default.Call,
+        title = "Anrufe über den Server",
+        subtitle = if (s.receiveViaTor) "Geht nicht zusammen mit „Über Tor empfangen“." else "Statt über Tor. Der Server sieht dabei deine IP-Adresse.",
+        checked = s.callsViaServer,
+        onChange = { on ->
+            when {
+                !on -> AppSettings.update(context) { it.withCallsViaServer(false) }
+                s.receiveViaTor -> Toast.makeText(context, "Schalte zuerst „Über Tor empfangen“ aus", Toast.LENGTH_LONG).show()
+                else -> confirm = true
+            }
+        }
+    )
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            containerColor = AppSurface,
+            title = { Text("Anrufe über den Server?", color = AppOnBackground) },
+            text = {
+                Text(
+                    "Das Gespräch bleibt Ende-zu-Ende verschlüsselt, mithören kann der Server nicht. Er sieht dann aber deine IP-Adresse und die deines Kontakts, wann ihr telefoniert und wie lange. Über Tor sieht er das nicht.\n\nDafür steht die Verbindung meist schneller. Sperrt dein Netz Tor, hilft das nur, wenn auch „Über Tor senden“ aus ist: Sonst geht das Klingeln weiter über Tor.\n\nDas gilt nur mit Kontakten, die es auch eingeschaltet haben. Bei allen anderen läuft der Anruf weiter über Tor.",
+                    color = AppTextMuted
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = false
+                    AppSettings.update(context) { it.withCallsViaServer(true) }
+                }) { Text("Einschalten", color = AppAccent) }
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Abbrechen", color = AppTextMuted) } }
         )

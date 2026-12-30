@@ -59,6 +59,7 @@ internal object AnonymousClient {
             .build()
     }
 
+    /** Der direkte Weg, ohne Tor. */
     fun fresh(): OkHttpClient {
         val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
         return base.newBuilder()

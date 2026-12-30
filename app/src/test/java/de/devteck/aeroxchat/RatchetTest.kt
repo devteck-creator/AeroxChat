@@ -82,7 +82,8 @@ class RatchetTest {
             val s = CallSignal(it, Base64.getEncoder().encodeToString(ByteArray(16)), clock,
                 if (offer) CallCrypto.encode(CallCrypto.newKeyPair().public) else "", if (offer) "a".repeat(56) else "")
             shape(CallSignal.MSG_TYPE, CallSignal.seal(s, root, me, you, id), CallSignal.filler())
-        }.toSet()
+        }.toSet() + setOf(shape(CallSignal.MSG_TYPE, CallSignal.seal(CallSignal(CallSignal.Type.OFFER, Base64.getEncoder().encodeToString(ByteArray(16)), clock,
+            CallCrypto.encode(CallCrypto.newKeyPair().public), relay = Base64.getEncoder().encodeToString(ByteArray(32))), root, me, you, id), CallSignal.filler()))
         assertEquals(texts, calls)
         assertEquals(1, calls.size)
         assertNotEquals(CallSignal.filler(), CallSignal.filler())
