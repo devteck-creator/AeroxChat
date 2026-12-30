@@ -14,8 +14,8 @@ android {
         applicationId = "de.devteck.aeroxchat"
         minSdk = 26
         targetSdk = 37
-        versionCode = 44
-        versionName = "2.11.1"
+        versionCode = 45
+        versionName = "2.12.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -76,6 +76,7 @@ dependencies {
     implementation(libs.libsignal.android)
     implementation(libs.libsignal.client)
     implementation(libs.tor.android)
+    implementation(libs.ipt.proxy)
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(libs.media3.transformer)
     implementation(libs.media3.effect)

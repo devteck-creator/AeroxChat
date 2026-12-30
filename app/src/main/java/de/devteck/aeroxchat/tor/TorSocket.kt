@@ -135,7 +135,7 @@ internal class TorSocket(private val connectMs: Int, private val receive: Boolea
         try {
             // Der Vorrat ist für verborgene Nachrichten da.
             val s = (if (receive) null else TorPaths.take())
-                ?: TorRace.first(TorRace.STARTS_MS, connectMs.toLong(), ::shut, if (receive) ({}) else Tor::slow) { path() }.also { Tor.worked() }
+                ?: TorRace.first(TorRace.STARTS_MS.map { it * Tor.patience() }, connectMs.toLong(), ::shut, if (receive) ({}) else Tor::slow) { path() }.also { Tor.worked() }
             val late = synchronized(this) {
                 socket = s
                 opening.filter { it !== s }.also { opening.clear() }
@@ -194,7 +194,7 @@ internal class TorSocket(private val connectMs: Int, private val receive: Boolea
 
 /** Der zweite Versuch wartet länger: Der allererste Start lädt das Verzeichnis des Tor-Netzes, das kann über eine halbe Minute dauern. */
 internal class TorSocketFactory(second: Boolean) : SocketFactory() {
-    private val connectMs = if (second) 40_000 else 20_000
+    private val connectMs = (if (second) 40_000 else 20_000) * Tor.patience()
 
     override fun createSocket(): Socket = TorSocket(connectMs)
     override fun createSocket(host: String?, port: Int): Socket = throw IOException("nicht vorgesehen")

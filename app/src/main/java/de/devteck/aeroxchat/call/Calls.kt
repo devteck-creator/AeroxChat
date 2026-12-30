@@ -25,6 +25,7 @@ import de.devteck.aeroxchat.network.SendError
 import de.devteck.aeroxchat.network.SendFailedException
 import de.devteck.aeroxchat.tor.Tor
 import de.devteck.aeroxchat.tor.TorNode
+import de.devteck.aeroxchat.tor.TorWay
 import de.devteck.aeroxchat.tor.connectOnion
 import de.devteck.aeroxchat.tor.shut
 import de.devteck.aeroxchat.util.LocalStorageManager
@@ -81,6 +82,7 @@ object Calls {
     private const val SILENT_TRY_MS = 25_000L
     private const val GAP_MS = 1_500L
     private const val STUCK_MS = 15_000L
+    private const val BRIDGE_STUCK_MS = 70_000L
     private const val LOST_MS = 60_000L
     private const val TRY_GAP_MS = 6_000L
     private const val RENEW_MS = 20_000L
@@ -295,13 +297,20 @@ object Calls {
                 routes.start()
                 if (!CallService.start(app)) return finish(null, "Anruf konnte nicht beginnen")
                 thread(name = "anruf-aufbau", isDaemon = true) { host() }
-                main.postDelayed({ if (!offered) finish(null, if (Tor.hasNetwork()) "Tor ist nicht erreichbar" else "Keine Internetverbindung") }, PREPARE_MS)
+                main.postDelayed({
+                    // Über eine Bridge dauert der erste Aufbau länger.
+                    if (offered || finished) Unit
+                    else if (TorNode.stand(app).second != TorWay.DIRECT) main.postDelayed({ if (!offered) unreachable() }, PREPARE_MS)
+                    else unreachable()
+                }, PREPARE_MS)
             } else {
                 if (ring) ring() else main.postDelayed({ if (!shown) finish(CallResult.IN_MISSED, "") }, SILENT_TRY_MS)
                 thread(name = "anruf-waehlen", isDaemon = true) { dial() }
             }
             thread(name = "anruf-takt", isDaemon = true) { tick() }
         }
+
+        private fun unreachable() = finish(null, if (Tor.hasNetwork()) "Tor ist nicht erreichbar" else "Keine Internetverbindung")
 
         private fun ring() {
             if (shown || finished) return
@@ -352,16 +361,17 @@ object Calls {
         /** Klingeln lohnt erst, wenn die Adresse im Tor-Netz hinterlegt ist. Sonst sucht der andere vergeblich. */
         private fun waitForAddress(id: String): String? {
             var enoughAt = 0L
-            var stand = -1
+            var stand: Pair<Int, TorWay>? = null
             var standAt = 0L
             while (!finished) {
                 val (address, uploads) = TorNode.call(app, id) ?: ("" to 0)
                 if (address == "-") throw IOException("keine Adresse")
                 val now = SystemClock.elapsedRealtime()
                 // Beim Laden des Verzeichnisses wartet Tor sonst bis zu fünf Minuten auf einen Knoten, der nicht mehr antwortet.
-                val percent = TorNode.percent(app)
-                if (percent != stand) { stand = percent; standAt = now }
-                if (uploads == 0 && now - standAt > STUCK_MS) { Tor.retryCall(id); standAt = SystemClock.elapsedRealtime() }
+                val next = TorNode.stand(app)
+                if (next != stand) { stand = next; standAt = now }
+                val limit = if (next.second == TorWay.DIRECT) STUCK_MS else BRIDGE_STUCK_MS
+                if (uploads == 0 && now - standAt > limit) { Tor.retryCall(id); standAt = SystemClock.elapsedRealtime() }
                 if (uploads > 0 && enoughAt == 0L) enoughAt = now + 1_500
                 if (uploads >= 4 || (enoughAt in 1..now)) return address
                 Thread.sleep(50)
@@ -375,7 +385,7 @@ object Calls {
                 thread(name = "anruf-weg", isDaemon = true) {
                     val wire = wire(s)
                     try {
-                        s.soTimeout = HANDSHAKE_MS
+                        s.soTimeout = HANDSHAKE_MS * Tor.patience()
                         val session = CallLink.welcome(wire, caller)
                         s.soTimeout = 0
                         if (session != null) link.run(wire, session)
@@ -405,7 +415,7 @@ object Calls {
                 val busy = opening.get()
                 val now = SystemClock.elapsedRealtime()
                 // Einzelne Versuche bleiben hängen, vor allem gleich nach einem Netzwechsel. Nicht erst deren Ablauf abwarten.
-                val stuck = link.count == 0 && busy in want until MAX_TRIES && now - begun > TRY_GAP_MS
+                val stuck = link.count == 0 && busy in want until MAX_TRIES && now - begun > TRY_GAP_MS * Tor.patience()
                 if ((link.count + busy < want || stuck) && Tor.hasNetwork()) {
                     if (stuck) Tor.callNotFound()
                     begun = now
@@ -426,12 +436,12 @@ object Calls {
 
         private fun path(callee: CallCrypto.Callee, opening: AtomicInteger, fails: AtomicInteger) {
             // Jeder Weg nimmt andere Stationen, sonst stockten beide zugleich.
-            val s = connectOnion(offer!!.onion + ".onion", TorNode.CALL_PORT, 25_000, ByteArray(16).also { random.nextBytes(it) }) {
+            val s = connectOnion(offer!!.onion + ".onion", TorNode.CALL_PORT, 25_000 * Tor.patience(), ByteArray(16).also { random.nextBytes(it) }) {
                 if (finished) throw IOException("beendet")
             }
             val wire = wire(s)
             try {
-                s.soTimeout = HANDSHAKE_MS
+                s.soTimeout = HANDSHAKE_MS * Tor.patience()
                 if (!CallLink.greet(wire, callee)) throw IOException("nicht der Anrufer")
                 s.soTimeout = 0
             } catch (e: IOException) {

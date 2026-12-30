@@ -3,6 +3,7 @@ package de.devteck.aeroxchat.network
 import okhttp3.ConnectionPool
 import okhttp3.Dns
 import okhttp3.OkHttpClient
+import de.devteck.aeroxchat.tor.Tor
 import de.devteck.aeroxchat.tor.TorSocketFactory
 import java.net.InetAddress
 import java.net.Proxy
@@ -49,7 +50,7 @@ internal object AnonymousClient {
 
     /** Ein Weg kann mitten in der Übertragung hängen bleiben. Bei [small] fällt das schnell auf, der nächste Versuch nimmt einen anderen. */
     fun viaTor(second: Boolean, small: Boolean): OkHttpClient {
-        val wait = if (!small) 60L else if (second) 30L else 7L
+        val wait = if (!small) 60L else (if (second) 30L else 7L) * Tor.patience()
         return tor.newBuilder()
             .readTimeout(wait, TimeUnit.SECONDS)
             .writeTimeout(wait, TimeUnit.SECONDS)

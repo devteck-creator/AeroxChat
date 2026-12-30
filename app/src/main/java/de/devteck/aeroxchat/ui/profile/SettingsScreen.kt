@@ -27,8 +27,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.AltRoute
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.DeleteForever
@@ -93,12 +97,14 @@ import de.devteck.aeroxchat.ui.theme.AppSurfaceHigh
 import de.devteck.aeroxchat.ui.theme.AppSurfaceVariant
 import de.devteck.aeroxchat.ui.theme.AppTextMuted
 import de.devteck.aeroxchat.ui.theme.Mono
+import de.devteck.aeroxchat.tor.BridgeMode
+import de.devteck.aeroxchat.tor.Bridges
 import de.devteck.aeroxchat.util.AppSettings
 import de.devteck.aeroxchat.util.LocalStorageManager
 
 /**
  * Einstellungen als eigener Bildschirm (vorher ein Dialog im Profil).
- * Gruppen: Schlüssel, Darstellung und Datenschutz, App-Sperre, Konto, Gefahrenbereich.
+ * Tor, App-Sperre und Schlüssel haben eigene Seiten, siehe [SettingsPage].
  * Die Rückfragen zum PIN und zum Löschen des Profils bleiben im Profil und werden über die Rückrufe geöffnet.
  *
  * @param pinTick zählt hoch, wenn sich die App-PIN geändert haben kann, damit die Sperr-Zeilen neu gelesen werden.
@@ -114,7 +120,17 @@ fun SettingsScreen(
     onLogout: () -> Unit,
     onDeleteProfile: () -> Unit
 ) {
-    BackHandler(onBack = onBack)
+    var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
+    val back: () -> Unit = {
+        if (page == SettingsPage.MAIN) {
+            onBack()
+        } else {
+            page = SettingsPage.MAIN
+        }
+    }
+    BackHandler(onBack = back)
+    // Zurück auf der Hauptseite steht die Liste noch dort, wo sie war.
+    val mainScroll = rememberScrollState()
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
     val s = AppSettings.values
@@ -133,7 +149,7 @@ fun SettingsScreen(
             onDismissRequest = { confirmTorOff = false },
             containerColor = AppSurface,
             title = { Text("Tor ausschalten?") },
-            text = { Text("Beim Senden sieht der Server dann deine IP-Adresse. Ein manipulierter Server könnte daran erraten, von wem eine Nachricht kommt. Der Inhalt bleibt Ende-zu-Ende verschlüsselt." + (if (s.receiveViaTor) " Auch der Empfang läuft dann nicht mehr über Tor." else "") + "\n\nSinnvoll ist das nur, wenn dein Netz Tor dauerhaft sperrt.") },
+            text = { Text("Beim Senden sieht der Server dann deine IP-Adresse. Ein manipulierter Server könnte daran erraten, von wem eine Nachricht kommt. Der Inhalt bleibt Ende-zu-Ende verschlüsselt." + (if (s.receiveViaTor) " Auch der Empfang läuft dann nicht mehr über Tor." else "") + "\n\nSperrt dein Netz Tor, versuch vorher „Tor-Sperren umgehen“.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmTorOff = false
@@ -172,9 +188,9 @@ fun SettingsScreen(
         containerColor = AppBackground,
         topBar = {
             TopAppBar(
-                title = { Text("Einstellungen", fontWeight = FontWeight.Bold, fontSize = 20.sp) },
+                title = { Text(page.title, fontWeight = FontWeight.Bold, fontSize = 20.sp) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = back) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
                     }
                 },
@@ -186,173 +202,114 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(if (page == SettingsPage.MAIN) mainScroll else remember(page) { androidx.compose.foundation.ScrollState(0) })
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // ---- Schlüssel ----
-            GroupLabel("SCHLÜSSEL")
-            GroupCard {
-                RevealRow(
-                    icon = Icons.Default.Key,
-                    title = "Anmeldeschlüssel",
-                    subtitle = "Wird für die erneute Anmeldung benötigt.",
-                    revealText = uiState.loginCode,
-                    revealMaxLines = Int.MAX_VALUE,
-                    onCopy = {
-                        viewModel.copyLoginCodeToClipboard(context)
-                        Toast.makeText(context, "Anmeldeschlüssel kopiert!", Toast.LENGTH_SHORT).show()
+            when (page) {
+                SettingsPage.MAIN -> {
+                    GroupLabel("SICHERHEIT")
+                    GroupCard {
+                        NavRow(
+                            icon = Icons.Default.VpnLock,
+                            title = "Tor & Bridges",
+                            subtitle = "Wann der Server deine IP-Adresse nicht sieht.",
+                            trailing = if (s.receiveViaTor) "Alles" else if (s.sendViaTor) "Senden" else "Aus",
+                            onClick = { page = SettingsPage.TOR }
+                        )
+                        RowDivider()
+                        NavRow(
+                            icon = Icons.Default.Lock,
+                            title = "App-Sperre",
+                            subtitle = "PIN, starker Schutz und Notfall-PIN.",
+                            trailing = if (hasPin) "Aktiv" else "Aus",
+                            onClick = { page = SettingsPage.LOCK }
+                        )
+                        RowDivider()
+                        SwitchRow(
+                            icon = Icons.Default.ScreenLockPortrait,
+                            title = "Screenshot-Schutz",
+                            subtitle = "Blockiert Screenshots, Aufnahmen und die Vorschau im App-Wechsler.",
+                            checked = s.screenshotProtection,
+                            onChange = { on -> AppSettings.update(context) { it.copy(screenshotProtection = on) } }
+                        )
+                        RowDivider()
+                        SwitchRow(
+                            icon = Icons.Default.NotificationsOff,
+                            title = "Absender verbergen",
+                            subtitle = "In Benachrichtigungen steht nur \"Neue Nachricht\", auch bei entsperrtem Gerät.",
+                            checked = s.hideNotificationNames,
+                            onChange = { on -> AppSettings.update(context) { it.copy(hideNotificationNames = on) } }
+                        )
                     }
-                )
-                RowDivider()
-                RevealRow(
-                    icon = Icons.Default.VpnKey,
-                    title = "Öffentlicher Schlüssel",
-                    subtitle = "secp256r1, ist für deine Kontakte bestimmt.",
-                    revealText = uiState.publicKeyBase64,
-                    revealMaxLines = 4,
-                    onCopy = {
-                        viewModel.copyPublicKeyToClipboard(context)
-                        Toast.makeText(context, "Public Key kopiert!", Toast.LENGTH_SHORT).show()
+
+                    GroupLabel("ALLGEMEIN")
+                    GroupCard {
+                        ChoiceRow(
+                            icon = Icons.Default.Palette,
+                            title = "Darstellung",
+                            subtitle = "Hell, dunkel oder wie das System.",
+                            value = AppSettings.themeLabel(s.themeMode),
+                            options = listOf(AppSettings.THEME_DARK, AppSettings.THEME_LIGHT, AppSettings.THEME_SYSTEM).map { it to AppSettings.themeLabel(it) },
+                            onSelect = { m -> AppSettings.update(context) { it.copy(themeMode = m) } }
+                        )
+                        RowDivider()
+                        BatteryRow()
+                        CallScreenRow()
                     }
-                )
-            }
 
-            // ---- Darstellung und Datenschutz ----
-            GroupLabel("DARSTELLUNG & DATENSCHUTZ")
-            GroupCard {
-                ChoiceRow(
-                    icon = Icons.Default.Palette,
-                    title = "Darstellung",
-                    subtitle = "Hell, dunkel oder wie das System.",
-                    value = AppSettings.themeLabel(s.themeMode),
-                    options = listOf(AppSettings.THEME_DARK, AppSettings.THEME_LIGHT, AppSettings.THEME_SYSTEM).map { it to AppSettings.themeLabel(it) },
-                    onSelect = { m -> AppSettings.update(context) { it.copy(themeMode = m) } }
-                )
-                RowDivider()
-                SwitchRow(
-                    icon = Icons.Default.ScreenLockPortrait,
-                    title = "Screenshot-Schutz",
-                    subtitle = "Blockiert Screenshots, Aufnahmen und die Vorschau im App-Wechsler.",
-                    checked = s.screenshotProtection,
-                    onChange = { on -> AppSettings.update(context) { it.copy(screenshotProtection = on) } }
-                )
-                RowDivider()
-                SwitchRow(
-                    icon = Icons.Default.NotificationsOff,
-                    title = "Absender verbergen",
-                    subtitle = "In Benachrichtigungen steht nur \"Neue Nachricht\", auch bei entsperrtem Gerät.",
-                    checked = s.hideNotificationNames,
-                    onChange = { on -> AppSettings.update(context) { it.copy(hideNotificationNames = on) } }
-                )
-            }
-
-            // ---- Tor ----
-            GroupLabel("TOR")
-            GroupCard {
-                SwitchRow(
-                    icon = Icons.Default.VpnLock,
-                    title = "Über Tor senden",
-                    subtitle = "Der Server sieht beim Senden deine IP-Adresse nicht. Dauert etwas länger.",
-                    checked = s.sendViaTor,
-                    onChange = { on ->
-                        if (on) {
-                            changeTor(context) { it.withSendViaTor(true) }
-                        } else confirmTorOff = true
+                    GroupLabel("KONTO")
+                    GroupCard {
+                        NavRow(
+                            icon = Icons.Default.Key,
+                            title = "Schlüssel",
+                            subtitle = "Anmeldeschlüssel und öffentlicher Schlüssel.",
+                            trailing = null,
+                            onClick = { page = SettingsPage.KEYS }
+                        )
+                        RowDivider()
+                        ActionRow(
+                            icon = Icons.Default.Info,
+                            title = "Über AeroxChat & Sicherheit",
+                            subtitle = "Was geschützt ist und was noch fehlt.",
+                            onClick = onOpenSecurityInfo
+                        )
+                        RowDivider()
+                        ActionRow(
+                            icon = Icons.AutoMirrored.Filled.Logout,
+                            title = "Abmelden",
+                            subtitle = "Danach brauchst du deinen Anmeldeschlüssel.",
+                            onClick = { confirmLogout = true }
+                        )
                     }
-                )
-                RowDivider()
-                ReceiveViaTorRow()
-                RowDivider()
-                de.devteck.aeroxchat.ui.tor.TorStatusRow()
-            }
 
-            // ---- Empfang ----
-            GroupLabel("EMPFANG")
-            GroupCard {
-                BatteryRow()
-                CallScreenRow()
-            }
+                    GroupLabel("GEFAHRENBEREICH", color = AppError)
+                    GroupCard(border = BorderStroke(1.dp, AppError)) {
+                        ActionRow(
+                            icon = Icons.Default.DeleteForever,
+                            title = "Profil endgültig löschen",
+                            subtitle = "Entfernt dein Profil und deine Daten.",
+                            danger = true,
+                            onClick = onDeleteProfile
+                        )
+                        RowDivider()
+                        WipeNowRow()
+                    }
 
-            // ---- App-Sperre ----
-            GroupLabel("APP-SPERRE")
-            GroupCard {
-                ActionRow(
-                    icon = Icons.Default.Pin,
-                    title = if (hasPin) "App-PIN ändern oder deaktivieren" else "App-PIN einrichten",
-                    subtitle = if (hasPin) "Die App fragt nach der PIN, sobald sie sich sperrt." else "Schützt die App mit einer PIN.",
-                    trailing = if (hasPin) "Aktiv" else "Aus",
-                    onClick = onSetPin
-                )
-                RowDivider()
-                StrongProtectionRow()
-                if (hasPin) {
-                    RowDivider()
-                    ChoiceRow(
-                        icon = Icons.Default.Timer,
-                        title = "Sperren nach",
-                        subtitle = "Zeit im Hintergrund, bis wieder die PIN gefragt wird.",
-                        value = AppSettings.lockDelayLabel(s.lockDelayMs),
-                        options = AppSettings.LOCK_DELAY_OPTIONS.map { it to AppSettings.lockDelayLabel(it) },
-                        onSelect = { ms -> AppSettings.update(context) { it.copy(lockDelayMs = ms) } }
-                    )
-                    RowDivider()
-                    EmergencyPinRow()
-                    RowDivider()
-                    ActionRow(
-                        icon = Icons.Default.Lock,
-                        title = "Jetzt sperren",
-                        subtitle = "Sperrt die App sofort.",
-                        onClick = {
-                            de.devteck.aeroxchat.crypto.Vault.lock()
-                            AppLockState.unlocked = false
-                            onBack()
-                        }
+                    Text(
+                        text = if (versionName.isNotBlank()) "AeroxChat v$versionName • devteck.de" else "AeroxChat • devteck.de",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppTextMuted,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp, bottom = 32.dp)
                     )
                 }
+                SettingsPage.TOR -> TorPage(onTurnOff = { confirmTorOff = true })
+                SettingsPage.LOCK -> LockPage(hasPin, onSetPin, onLocked = onBack)
+                SettingsPage.KEYS -> KeysPage(viewModel)
             }
-
-            // ---- Konto ----
-            GroupLabel("KONTO")
-            GroupCard {
-                ActionRow(
-                    icon = Icons.Default.Info,
-                    title = "Über AeroxChat & Sicherheit",
-                    subtitle = "Was geschützt ist und was noch fehlt.",
-                    onClick = onOpenSecurityInfo
-                )
-                RowDivider()
-                ActionRow(
-                    icon = Icons.AutoMirrored.Filled.Logout,
-                    title = "Abmelden",
-                    subtitle = "Danach brauchst du deinen Anmeldeschlüssel.",
-                    onClick = { confirmLogout = true }
-                )
-            }
-
-            // ---- Gefahrenbereich ----
-            GroupLabel("GEFAHRENBEREICH", color = AppError)
-            GroupCard(border = BorderStroke(1.dp, AppError)) {
-                ActionRow(
-                    icon = Icons.Default.DeleteForever,
-                    title = "Profil endgültig löschen",
-                    subtitle = "Entfernt dein Profil und deine Daten.",
-                    danger = true,
-                    onClick = onDeleteProfile
-                )
-                RowDivider()
-                WipeNowRow()
-            }
-
-            Text(
-                text = if (versionName.isNotBlank()) "AeroxChat v$versionName • devteck.de" else "AeroxChat • devteck.de",
-                style = MaterialTheme.typography.bodySmall,
-                color = AppTextMuted,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 32.dp)
-            )
         }
     }
 }
@@ -360,6 +317,133 @@ fun SettingsScreen(
 // ---------------------------------------------------------------------------------------------
 // Bausteine
 // ---------------------------------------------------------------------------------------------
+
+/** Die Seiten der Einstellungen. */
+private enum class SettingsPage(val title: String) { MAIN("Einstellungen"), TOR("Tor & Bridges"), LOCK("App-Sperre"), KEYS("Schlüssel") }
+
+@Composable
+private fun TorPage(onTurnOff: () -> Unit) {
+    val context = LocalContext.current
+    GroupLabel("STATUS")
+    GroupCard { de.devteck.aeroxchat.ui.tor.TorStatusRow() }
+    GroupLabel("VERBINDUNG")
+    GroupCard {
+        SwitchRow(
+            icon = Icons.Default.ArrowUpward,
+            title = "Über Tor senden",
+            subtitle = "Der Server sieht beim Senden deine IP-Adresse nicht. Dauert etwas länger.",
+            checked = AppSettings.values.sendViaTor,
+            onChange = { on -> if (on) changeTor(context) { it.withSendViaTor(true) } else onTurnOff() }
+        )
+        RowDivider()
+        ReceiveViaTorRow()
+    }
+    GroupLabel("BRIDGES")
+    GroupCard { BridgeRow() }
+    Hint("Gespräche laufen immer über Tor, auch wenn beide Schalter aus sind. Dein Gesprächspartner erfährt deine IP-Adresse so nicht.")
+}
+
+@Composable
+private fun LockPage(hasPin: Boolean, onSetPin: () -> Unit, onLocked: () -> Unit) {
+    val context = LocalContext.current
+    val s = AppSettings.values
+    GroupLabel("PIN")
+    GroupCard {
+        ActionRow(
+            icon = Icons.Default.Pin,
+            title = if (hasPin) "App-PIN ändern oder deaktivieren" else "App-PIN einrichten",
+            subtitle = if (hasPin) "Die App fragt nach der PIN, sobald sie sich sperrt." else "Schützt die App mit einer PIN.",
+            trailing = if (hasPin) "Aktiv" else "Aus",
+            onClick = onSetPin
+        )
+        if (hasPin) {
+            RowDivider()
+            ChoiceRow(
+                icon = Icons.Default.Timer,
+                title = "Sperren nach",
+                subtitle = "Zeit im Hintergrund, bis wieder die PIN gefragt wird.",
+                value = AppSettings.lockDelayLabel(s.lockDelayMs),
+                options = AppSettings.LOCK_DELAY_OPTIONS.map { it to AppSettings.lockDelayLabel(it) },
+                onSelect = { ms -> AppSettings.update(context) { it.copy(lockDelayMs = ms) } }
+            )
+            RowDivider()
+            ActionRow(
+                icon = Icons.Default.Lock,
+                title = "Jetzt sperren",
+                subtitle = "Sperrt die App sofort.",
+                onClick = {
+                    de.devteck.aeroxchat.crypto.Vault.lock()
+                    AppLockState.unlocked = false
+                    onLocked()
+                }
+            )
+        }
+    }
+    GroupLabel("STARKER SCHUTZ")
+    GroupCard { StrongProtectionRow() }
+    if (hasPin) {
+        GroupLabel("NOTFALL")
+        GroupCard { EmergencyPinRow() }
+    }
+}
+
+@Composable
+private fun KeysPage(viewModel: OnboardingViewModel) {
+    val context = LocalContext.current
+    val uiState by viewModel.uiState.collectAsState()
+    GroupCard {
+        RevealRow(
+            icon = Icons.Default.Key,
+            title = "Anmeldeschlüssel",
+            subtitle = "Wird für die erneute Anmeldung benötigt.",
+            revealText = uiState.loginCode,
+            revealMaxLines = Int.MAX_VALUE,
+            onCopy = {
+                viewModel.copyLoginCodeToClipboard(context)
+                Toast.makeText(context, "Anmeldeschlüssel kopiert!", Toast.LENGTH_SHORT).show()
+            }
+        )
+        RowDivider()
+        RevealRow(
+            icon = Icons.Default.VpnKey,
+            title = "Öffentlicher Schlüssel",
+            subtitle = "secp256r1, ist für deine Kontakte bestimmt.",
+            revealText = uiState.publicKeyBase64,
+            revealMaxLines = 4,
+            onCopy = {
+                viewModel.copyPublicKeyToClipboard(context)
+                Toast.makeText(context, "Public Key kopiert!", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+    Hint("Gib den Anmeldeschlüssel niemandem. Speichere ihn außerhalb von AeroxChat: Ohne ihn kommst du nach dem Abmelden nicht mehr an deine Chats.")
+}
+
+/** Erklärung unter einer Gruppe. */
+@Composable
+private fun Hint(text: String) {
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = AppTextMuted, modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 24.dp))
+}
+
+/** Zeile, die eine eigene Seite öffnet. */
+@Composable
+private fun NavRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit, trailing: String? = null) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clickable(onClick = onClick)
+            .padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconBadge(icon)
+        Spacer(Modifier.width(12.dp))
+        RowText(title, subtitle, Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        if (trailing != null) Text(trailing, style = MaterialTheme.typography.labelMedium, color = AppAccent, fontFamily = Mono)
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = AppTextMuted)
+    }
+}
 
 /** Ausnahme vom Akku-Sparen. Erteilt und zurückgenommen wird sie in Android. */
 @Composable
@@ -423,7 +507,7 @@ private fun ReceiveViaTorRow() {
     val on = AppSettings.values.receiveViaTor
     var confirm by remember { mutableStateOf(false) }
     SwitchRow(
-        icon = Icons.Default.VpnLock,
+        icon = Icons.Default.ArrowDownward,
         title = "Über Tor empfangen",
         subtitle = "Der Server sieht auch beim Empfangen deine IP-Adresse nicht. Schaltet das Senden über Tor mit ein.",
         checked = on,
@@ -437,7 +521,7 @@ private fun ReceiveViaTorRow() {
             text = {
                 Text(
                     if (on) "Der Server sieht deine IP-Adresse dann wieder, solange die App verbunden ist. Deine Nachrichten bleiben Ende-zu-Ende verschlüsselt."
-                    else "Der Server sieht deine IP-Adresse dann weder beim Senden noch beim Empfangen. Deine Aerox-ID und wann du verbunden bist, sieht er weiterhin.\n\nNachrichten kommen etwas später an, nach einem Netzwechsel kann es länger dauern. Der Akku kann schneller leer werden. Sperrt dein Netz Tor, kommt nichts an, bis du das Netz wechselst oder den Schalter ausschaltest. Von selbst verbindet sich die App dann nie direkt.",
+                    else "Der Server sieht deine IP-Adresse dann weder beim Senden noch beim Empfangen. Deine Aerox-ID und wann du verbunden bist, sieht er weiterhin.\n\nNachrichten kommen etwas später an, nach einem Netzwechsel kann es länger dauern. Der Akku kann schneller leer werden. Kommt Tor in deinem Netz auch über Bridges nicht durch, kommt nichts an, bis du das Netz wechselst oder den Schalter ausschaltest. Von selbst verbindet sich die App dann nie direkt.",
                     color = AppTextMuted
                 )
             },
@@ -450,6 +534,89 @@ private fun ReceiveViaTorRow() {
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Abbrechen", color = AppTextMuted) } }
         )
     }
+}
+
+/** Wie Tor durchkommt, wenn ein Anbieter oder ein Netz es sperrt. */
+@Composable
+private fun BridgeRow() {
+    val context = LocalContext.current
+    val s = AppSettings.values
+    var asked by remember { mutableStateOf<BridgeMode?>(null) }
+    var text by remember { mutableStateOf("") }
+    val own = remember(text) { Bridges.parseAll(text) }
+
+    fun apply(mode: BridgeMode, lines: List<String> = s.ownBridges) {
+        AppSettings.update(context) { it.copy(bridgeMode = mode, ownBridges = lines) }
+        de.devteck.aeroxchat.tor.Tor.bridgesChanged()
+    }
+
+    ChoiceRow(
+        icon = Icons.AutoMirrored.Filled.AltRoute,
+        title = "Tor-Sperren umgehen",
+        subtitle = when (s.bridgeMode) {
+            BridgeMode.AUTO -> "Kommt Tor nicht durch, versucht die App es über Bridges."
+            BridgeMode.ALWAYS -> "Tor läuft immer über Bridges, nie direkt."
+            BridgeMode.OWN -> "Tor läuft nur über deine eigene Bridge."
+        },
+        value = Bridges.label(s.bridgeMode),
+        options = BridgeMode.entries.map { it to Bridges.label(it) },
+        onSelect = { mode ->
+            when {
+                de.devteck.aeroxchat.call.Calls.isBusy -> Toast.makeText(context, "Geht erst nach dem Anruf", Toast.LENGTH_SHORT).show()
+                mode == BridgeMode.AUTO -> if (s.bridgeMode != mode) apply(mode)
+                else -> {
+                    text = s.ownBridges.joinToString("\n")
+                    asked = mode
+                }
+            }
+        }
+    )
+    val mode = asked ?: return
+    // Klingeln und Nachrichten kommen auf dem Weg des Empfangs an, und der läuft ab Werk nicht über Tor.
+    val receiving = if (s.receiveViaTor) "" else "\n\nDas gilt für das Senden und für Gespräche. Klingeln und Nachrichten kommen weiter direkt vom Server. Sperrt dein Netz auch ihn, schalte zusätzlich „Über Tor empfangen“ ein."
+    AlertDialog(
+        onDismissRequest = { asked = null },
+        containerColor = AppSurface,
+        title = { Text(if (mode == BridgeMode.OWN) "Eigene Bridge" else "Immer über Bridges?", color = AppOnBackground) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    if (mode == BridgeMode.OWN) "Füge ein, was du vom Tor-Projekt bekommen hast (bridges.torproject.org), eine Bridge je Zeile. Möglich sind webtunnel, obfs4 und snowflake. Geht sie nicht, nimmt die App keinen anderen Weg."
+                    else "Dein Anbieter soll dann möglichst nicht erkennen, dass du Tor benutzt. Sicher ist das nicht: Die mitgelieferten Bridges sind öffentlich bekannt. Verbinden dauert länger, und Anrufe können stocken." + receiving,
+                    color = AppTextMuted
+                )
+                if (mode == BridgeMode.OWN) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = text,
+                        onValueChange = { text = it.take(8_000) },
+                        placeholder = { Text("webtunnel …", color = AppTextMuted) },
+                        isError = text.isNotBlank() && own == null,
+                        supportingText = {
+                            if (text.isNotBlank()) Text(
+                                when {
+                                    own == null -> "Das ist keine gültige Bridge."
+                                    own.size == 1 -> "1 Bridge erkannt"
+                                    else -> "${own.size} Bridges erkannt"
+                                }
+                            )
+                        },
+                        minLines = 3,
+                        maxLines = 6,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = Mono),
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
+                    )
+                    if (receiving.isNotEmpty()) Text(receiving.trim(), color = AppTextMuted, modifier = Modifier.padding(top = 8.dp))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = mode != BridgeMode.OWN || own != null, onClick = {
+                asked = null
+                if (mode == BridgeMode.OWN) apply(mode, own.orEmpty()) else apply(mode)
+            }) { Text(if (mode == BridgeMode.OWN) "Benutzen" else "Einschalten", color = if (mode == BridgeMode.OWN && own == null) AppTextMuted else AppAccent) }
+        },
+        dismissButton = { TextButton(onClick = { asked = null }) { Text("Abbrechen", color = AppTextMuted) } }
+    )
 }
 
 /** Schalter für den starken Schutz: Chats lassen sich nur nach Entsperren mit der Handy-Sperre lesen. */

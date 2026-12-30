@@ -157,9 +157,9 @@ object SecureFileStore {
     fun readText(file: File): String = String(readBytes(file), Charsets.UTF_8)
 
     /** Verschlüsselt und schreibt atomar (Temp-Datei, dann umbenennen). */
-    fun writeBytes(file: File, plain: ByteArray) {
+    fun writeBytes(file: File, plain: ByteArray, durable: Boolean = false) {
         // Ist der Tresor gesperrt, wirft das hier: nie auf den schwächeren Schlüssel ausweichen.
-        writeAtomically(file, if (Vault.protects(file)) Vault.box.encrypt(plain) else box.encrypt(plain))
+        writeAtomically(file, if (Vault.protects(file)) Vault.box.encrypt(plain) else box.encrypt(plain), durable)
     }
 
     /** Verschlüsselt eine Datei in den Tresor hinein oder aus ihm heraus. Ersetzt wird erst nach Gegenprobe. */
@@ -169,17 +169,26 @@ object SecureFileStore {
         val plain = readBytes(file)
         val encrypted = target.encrypt(plain)
         if (!target.decrypt(encrypted).contentEquals(plain)) return false
-        writeAtomically(file, encrypted)
+        // Nach dem Weg hinaus wird der Schlüssel des Tresors gelöscht. Vorher muss die neue Fassung sicher gespeichert sein.
+        writeAtomically(file, encrypted, durable = !intoVault)
         return true
     }
 
-    fun writeText(file: File, text: String) = writeBytes(file, text.toByteArray(Charsets.UTF_8))
+    fun writeText(file: File, text: String, durable: Boolean = false) = writeBytes(file, text.toByteArray(Charsets.UTF_8), durable)
 
-    /** Schreibt Bytes unverändert, aber atomar. */
-    fun writeAtomically(file: File, bytes: ByteArray) {
+    /**
+     * Schreibt Bytes unverändert, aber atomar.
+     *
+     * @param durable wartet, bis die Datei wirklich auf dem Speicher liegt. Sonst hält Android sie noch etwa eine halbe Minute nur
+     *   im Arbeitsspeicher, und geht das Handy dann hart aus, gilt wieder der alte Stand (bei einer neuen PIN: keine Sperre).
+     */
+    fun writeAtomically(file: File, bytes: ByteArray, durable: Boolean = false) {
         val tmp = File(file.parentFile, file.name + ".tmp")
         try {
-            tmp.writeBytes(bytes)
+            java.io.FileOutputStream(tmp).use {
+                it.write(bytes)
+                if (durable) it.fd.sync()
+            }
         } catch (e: java.io.IOException) {
             tmp.delete() // Bei vollem Speicher nicht auch noch den Rest belegen.
             throw e
@@ -190,6 +199,17 @@ object SecureFileStore {
                 file.writeBytes(bytes)
                 tmp.delete()
             }
+        }
+        if (durable) file.parentFile?.let(::syncFolder)
+    }
+
+    /** Erst damit ist auch das Umbenennen sicher gespeichert. */
+    private fun syncFolder(dir: File) {
+        try {
+            val fd = android.system.Os.open(dir.path, android.system.OsConstants.O_RDONLY, 0)
+            try { android.system.Os.fsync(fd) } finally { android.system.Os.close(fd) }
+        } catch (_: Exception) {
+            // Der Inhalt selbst ist schon gespeichert.
         }
     }
 

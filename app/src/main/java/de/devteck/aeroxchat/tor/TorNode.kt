@@ -16,6 +16,8 @@ import net.freehaven.tor.control.TorControlConnection
 import org.torproject.jni.TorService
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /** Meldet, wann bestehende Verbindungen wertlos sind: Netz war weg, gesperrt oder ist ein anderes. Per Unit-Test geprüft. */
@@ -55,6 +57,12 @@ class TorNode : TorService() {
         val torrc = getTorrc(this).apply { parentFile?.mkdirs() }
         torrc.writeText(CONFIG)
         mode().forEach { (key, value) -> torrc.appendText("$key $value\n") }
+        search = loadSearch()
+        if (search.way != TorWay.DIRECT) {
+            // Erst wenn die Bridges bereitstehen, darf Tor ins Netz. Mit UseBridges verbindet es sich auch dann nie direkt.
+            torrc.appendText("DisableNetwork 1\nUseBridges 1\n")
+            Bridges.lines(search.way, ownBridges).forEach { torrc.appendText("Bridge $it\n") }
+        }
         writePercent(0)
         File(applicationContext.cacheDir, DIR).deleteRecursively() // Dort lag es bis Version 2.10.0.
         super.onCreate()
@@ -85,7 +93,9 @@ class TorNode : TorService() {
                 commands = control
                 try {
                     control.setConf("SOCKSPort", "unix:" + socketFile(this).absolutePath + " KeepAliveIsolateSOCKSAuth")
+                    if (search.way != TorWay.DIRECT) control { configure(it) }
                     watchNetwork()
+                    tickSoon()
                     watchStart()
                     return
                 } catch (_: Exception) {
@@ -152,12 +162,104 @@ class TorNode : TorService() {
         }
     }
 
-    private fun writePercent(value: Int) {
-        try { percentFile(this).writeText(value.toString()) } catch (_: java.io.IOException) {}
+    @Volatile
+    private var percent = 0
+
+    @Synchronized
+    private fun writePercent(value: Int = percent) {
+        percent = value
+        try { percentFile(this).writeText("$value ${search.way.name}") } catch (_: java.io.IOException) {}
     }
 
+    // ---- Bridges ------------------------------------------------------------------------------------------------
+
+    /** Nur auf [controlThread] ändern, sobald Tor läuft. */
+    @Volatile
+    private lateinit var search: WaySearch
+    private var ownBridges: List<String> = emptyList()
+
+    /** Tor soll ins Netz. Nur auf [controlThread] benutzen. */
+    private var netOn = true
+    private var tick: ScheduledFuture<*>? = null
+    private var probedAt = 0L
+    private val running = HashSet<String>()
+
+    /** Startet erst beim ersten Bedarf: Wer keine Bridge braucht, lädt die Bibliothek nie. */
+    private val transports by lazy { IPtProxy.Controller(File(dir(this), "bruecken").absolutePath, false, false, "ERROR", null) }
+
+    private fun loadSearch(): WaySearch {
+        val (mode, lines) = Bridges.read(try { bridgeFile(this).takeIf { it.exists() }?.readText() } catch (_: java.io.IOException) { "" })
+        ownBridges = lines
+        return WaySearch(mode, lastWay(), SystemClock.elapsedRealtime())
+    }
+
+    /** Womit es zuletzt ging. Ein nur angefangener Versuch zählt kurz, damit ein Neustart ihn nicht von vorn beginnt. */
+    private fun lastWay(): TorWay? = try {
+        val (name, at, worked) = wayFile(this).readText().split(" ")
+        val age = System.currentTimeMillis() - at.toLong()
+        TorWay.entries.find { it.name == name }?.takeIf { age in 0 until (if (worked == "1") WaySearch.RECHECK_MS else 120_000L) }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun writeWay(worked: Boolean) {
+        try { wayFile(this).writeText("${search.way.name} ${System.currentTimeMillis()} ${if (worked) 1 else 0}") } catch (_: java.io.IOException) {}
+    }
+
+    /** Stellt Tor auf den Weg aus [search] um. */
+    private fun configure(c: TorControlConnection) {
+        c.setConf("DisableNetwork", "1")
+        val lines = Bridges.lines(search.way, ownBridges)
+        val needed = lines.map { it.substringBefore(' ') }.toSet()
+        running.filter { it !in needed }.forEach { transports.stop(it); running.remove(it) }
+        if (lines.isEmpty()) {
+            c.setConf("UseBridges", "0")
+            c.resetConf(listOf("Bridge", "ClientTransportPlugin"))
+        } else {
+            needed.filter { it !in running }.forEach {
+                // Klappt das nicht, kennt Tor den Baustein nicht und verbindet sich gar nicht, auch nicht direkt.
+                try { transports.start(it, ""); running.add(it) } catch (e: Exception) { android.util.Log.e("TorNode", "Bridge: ${e.javaClass.simpleName}") }
+            }
+            c.setConf(lines.map { "Bridge $it" } + running.map { "ClientTransportPlugin $it socks5 127.0.0.1:${transports.port(it)}" } + "UseBridges 1")
+        }
+        writePercent()
+        writeWay(worked = false)
+        if (netOn) c.setConf("DisableNetwork", "0")
+    }
+
+    private fun tickSoon() = control { schedule(500) }
+
+    private fun schedule(ms: Long) {
+        tick?.cancel(false)
+        tick = try { controlThread.schedule({ guarded(::checkWay) }, ms, TimeUnit.MILLISECONDS) } catch (_: java.util.concurrent.RejectedExecutionException) { null }
+    }
+
+    /** Kommt Tor auf dem jetzigen Weg voran? Sobald es auf dem direkten geht, ist bis zur nächsten Störung nichts mehr zu tun. */
+    private fun checkWay(c: TorControlConnection) {
+        val now = SystemClock.elapsedRealtime()
+        val before = search.works
+        // Nach langer Ruhe baut Tor von selbst nichts auf. Das ist keine Sperre.
+        val online = netOn && c.getInfo("dormant") != "1"
+        val circuits = online && c.getInfo("status/circuit-established") == "1"
+        // Nach einem Netzwechsel steht der Fortschritt schon auf 100. Dann zeigt eine fertige Verbindung zu einem Knoten, dass
+        // nichts gesperrt ist, sondern nur langsam.
+        val reached = if (online && !circuits && percent == 100 && " CONNECTED" in c.getInfo("orconn-status").orEmpty()) 101 else percent
+        if (search.tick(now, online, circuits, reached, inCall())) {
+            configure(c)
+        } else if (search.works && !before) {
+            writeWay(worked = true)
+        } else if (online && !circuits && percent == 100 && now - probedAt > PROBE_MS) {
+            // Tor baut nur auf Vorrat, wenn es kürzlich gebraucht wurde. Ein eigener Versuch zeigt sicher, ob es geht.
+            probedAt = now
+            try { c.extendCircuit("0", "") } catch (_: java.io.IOException) {}
+        }
+        if (search.works) { if (search.way != TorWay.DIRECT) schedule(RECHECK_TICK_MS) } else if (netOn) schedule(if (online) 1_000 else IDLE_TICK_MS)
+    }
+
+    private fun inCall(): Boolean = callAddress != null || callingFile(this).exists()
+
     private val main = Handler(Looper.getMainLooper())
-    private val controlThread = Executors.newSingleThreadExecutor()
+    private val controlThread = Executors.newSingleThreadScheduledExecutor()
     private var network: ConnectivityManager.NetworkCallback? = null
 
     /**
@@ -187,6 +289,7 @@ class TorNode : TorService() {
             private fun use(network: Network) {
                 if (unchecked != network) return
                 unchecked = null
+                control { if (search.networkChanged(SystemClock.elapsedRealtime(), inCall())) configure(it) }
                 restartNetwork()
             }
             override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
@@ -205,27 +308,32 @@ class TorNode : TorService() {
         } catch (_: Exception) {}
     }
 
-    private fun stopNetwork() = control { it.setConf("DisableNetwork", "1") }
+    private fun stopNetwork() = control {
+        netOn = false
+        it.setConf("DisableNetwork", "1")
+    }
 
     private fun restartNetwork(forget: Boolean = false) = control {
+        netOn = true
         it.setConf("DisableNetwork", "1")
         if (forget) it.signal("NEWNYM")
         it.setConf("DisableNetwork", "0")
+        schedule(1_000)
         if (callAddress != null) {
             main.removeCallbacks(calmRenew)
             if (++callRestarts >= CALL_RESTARTS) publishCall(it) else main.postDelayed(calmRenew, CALL_CALM_MS)
         }
     }
 
-    private fun control(block: (net.freehaven.tor.control.TorControlConnection) -> Unit) = try {
-        controlThread.execute {
-            try {
-                commands?.let(block)
-            } catch (_: Exception) {
-                Process.killProcess(Process.myPid()) // Bliebe Tor ausgeschaltet, ginge nichts mehr hinaus.
-            }
-        }
+    private fun control(block: (TorControlConnection) -> Unit) = try {
+        controlThread.execute { guarded(block) }
     } catch (_: java.util.concurrent.RejectedExecutionException) {}
+
+    private fun guarded(block: (TorControlConnection) -> Unit) = try {
+        commands?.let(block)
+    } catch (_: Exception) {
+        Process.killProcess(Process.myPid()) // Bliebe Tor ausgeschaltet, ginge nichts mehr hinaus.
+    }
 
     /**
      * [ACTION_REFRESH]: Trotz Netz ging nichts hinaus. [ACTION_FORGET]: Ein Weg zum Server entsteht nicht. NEWNYM vergisst, über
@@ -233,7 +341,13 @@ class TorNode : TorService() {
      * das Laden dauert sonst nach jedem Netzwechsel.
      */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_REFRESH) restartNetwork(forget = true)
+        // Ein Neustart mittendrin würfe den laufenden Versuch zurück. Schlägt er fehl, kommt ohnehin der nächste Weg.
+        if (intent?.action == ACTION_REFRESH && !search.trying(SystemClock.elapsedRealtime())) restartNetwork(forget = true)
+        if (intent?.action == ACTION_BRIDGES) control {
+            search = loadSearch()
+            configure(it)
+            schedule(1_000)
+        }
         if (intent?.action == ACTION_MODE) {
             control { mode().forEach { (key, value) -> it.setConf(key, value) } }
             restartNetwork()
@@ -328,12 +442,16 @@ class TorNode : TorService() {
         const val ACTION_REFRESH = "refresh"
         const val ACTION_FORGET = "forget"
         const val ACTION_MODE = "mode"
+        const val ACTION_BRIDGES = "bridges"
         const val ACTION_CALL_OPEN = "call_open"
         const val ACTION_CALL_CLOSE = "call_close"
         const val ACTION_CALL_RENEW = "call_renew"
         const val EXTRA_CALL = "call"
         const val CALL_PORT = 7000
         private const val CHECK_MS = 3_000L
+        private const val PROBE_MS = 5_000L
+        private const val IDLE_TICK_MS = 30_000L
+        private const val RECHECK_TICK_MS = 15L * 60 * 1000
         private const val CALL_RESTARTS = 3
         private const val CALL_CALM_MS = 25_000L
         private const val CALL_RENEW_MS = 30_000L
@@ -349,7 +467,38 @@ class TorNode : TorService() {
         private fun percentFile(context: Context) = File(dir(context), "stand")
 
         /** Fortschritt beim Starten in Prozent. */
-        fun percent(context: Context): Int = try { percentFile(context).readText().toInt() } catch (_: Exception) { 0 }
+        fun percent(context: Context): Int = stand(context).first
+
+        /** Fortschritt und der Weg, auf dem Tor es gerade versucht. */
+        fun stand(context: Context): Pair<Int, TorWay> = try {
+            val (percent, way) = percentFile(context).readText().split(" ")
+            percent.toInt() to TorWay.valueOf(way)
+        } catch (_: Exception) {
+            0 to TorWay.DIRECT
+        }
+
+        private fun bridgeFile(context: Context) = File(dir(context), "sperren")
+        private fun wayFile(context: Context) = File(dir(context), "weg")
+
+        /** Sagt dem Tor-Prozess, wie er mit Sperren umgehen soll. false: ließ sich nicht schreiben. */
+        fun setBridges(context: Context, mode: BridgeMode, own: List<String>): Boolean = try {
+            val f = bridgeFile(context).apply { parentFile?.mkdirs() }
+            val text = Bridges.write(mode, own)
+            if (!f.exists() || f.readText() != text) {
+                val tmp = File(dir(context), "sperren.tmp")
+                tmp.writeText(text)
+                tmp.renameTo(f)
+            } else true
+        } catch (_: java.io.IOException) {
+            false
+        }
+
+        private fun callingFile(context: Context) = File(dir(context), "gespraech")
+
+        /** Während eines Anrufs wechselt Tor nicht ohne Not den Weg. */
+        fun setCalling(context: Context, on: Boolean) {
+            try { if (on) callingFile(context).apply { parentFile?.mkdirs() }.createNewFile() else callingFile(context).delete() } catch (_: java.io.IOException) {}
+        }
 
         private fun receivingFile(context: Context) = File(dir(context), "empfang")
 

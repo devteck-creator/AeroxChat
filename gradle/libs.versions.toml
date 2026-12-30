@@ -14,6 +14,7 @@ zxing = "3.5.4"
 okhttp = "5.5.0"
 libsignal = "0.110.0"
 torAndroid = "0.4.9.18.1"
+iptProxy = "5.10.0"
 desugarJdkLibs = "2.1.5"
 
 [libraries]
@@ -45,6 +46,7 @@ camerax-view = { group = "androidx.camera", name = "camera-view", version.ref = 
 libsignal-android = { group = "org.signal", name = "libsignal-android", version.ref = "libsignal" }
 libsignal-client = { group = "org.signal", name = "libsignal-client", version.ref = "libsignal" }
 tor-android = { group = "info.guardianproject", name = "tor-android", version.ref = "torAndroid" }
+ipt-proxy = { group = "com.netzarchitekten", name = "IPtProxy", version.ref = "iptProxy" }
 desugar-jdk-libs = { group = "com.android.tools", name = "desugar_jdk_libs", version.ref = "desugarJdkLibs" }
 
 [plugins]

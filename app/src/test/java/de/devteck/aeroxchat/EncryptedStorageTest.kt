@@ -141,4 +141,16 @@ class EncryptedStorageTest {
             }
         }
     }
+
+    /** Mit sofortigem Speichern (PIN, Einstellungen, Tresor-Schlüssel) entsteht dieselbe Datei, ohne Reste. */
+    @Test
+    fun durableWrite_replacesTheFile_andLeavesNoTempFile() {
+        val f = File(dir, "pin.json")
+        SecureFileStore.writeAtomically(f, "alt".toByteArray(), durable = true)
+        SecureFileStore.writeAtomically(f, "neu".toByteArray(), durable = true)
+        assertEquals("neu", f.readText())
+        SecureFileStore.writeText(f, "geheim", durable = true)
+        assertEquals("geheim", SecureFileStore.readText(f))
+        assertEquals(listOf("pin.json"), dir.list()?.toList())
+    }
 }

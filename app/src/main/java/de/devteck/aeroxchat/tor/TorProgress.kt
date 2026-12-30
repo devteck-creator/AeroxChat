@@ -25,7 +25,7 @@ internal class Stopwatch {
 }
 
 /** Stand des Verbindungsaufbaus über Tor, für die Anzeige. [percent] zählt nur bei [Phase.STARTING]. */
-data class TorProgress(val phase: Phase, val percent: Int = 0, val seconds: Long = 0L, val receiving: Boolean = false) {
+data class TorProgress(val phase: Phase, val percent: Int = 0, val seconds: Long = 0L, val receiving: Boolean = false, val way: TorWay = TorWay.DIRECT) {
     enum class Phase { OFF, NO_NETWORK, STARTING, CONNECTING, READY }
 
     val waiting: Boolean get() = phase == Phase.STARTING || phase == Phase.CONNECTING
@@ -33,7 +33,7 @@ data class TorProgress(val phase: Phase, val percent: Int = 0, val seconds: Long
     fun title(): String = when (phase) {
         Phase.OFF -> "Tor ist aus"
         Phase.NO_NETWORK -> "Kein Netz"
-        Phase.STARTING -> "Tor startet … $percent %"
+        Phase.STARTING -> (if (way == TorWay.DIRECT) "Tor startet" else "Tor startet über eine Bridge") + " … $percent %"
         Phase.CONNECTING -> "Weg zum Server wird aufgebaut …"
         Phase.READY -> if (receiving) "Verbunden" else "Bereit zum Senden"
     }
@@ -42,8 +42,9 @@ data class TorProgress(val phase: Phase, val percent: Int = 0, val seconds: Long
         Phase.OFF -> "Der Server sieht deine IP-Adresse."
         Phase.NO_NETWORK -> "Tor verbindet sich, sobald wieder ein Netz da ist."
         Phase.STARTING, Phase.CONNECTING -> "Seit ${time(seconds)}. " +
-            if (seconds < USUAL_S) "Meist dauert es unter $USUAL_S Sekunden." else "Das dauert länger als üblich, zum Beispiel beim ersten Mal oder in schwachem Netz."
-        Phase.READY -> "Aufbau hat ${time(seconds)} gedauert."
+            if (way != TorWay.DIRECT) "Über eine Bridge (${way.label}) kann es ein bis zwei Minuten dauern."
+            else if (seconds < USUAL_S) "Meist dauert es unter $USUAL_S Sekunden." else "Das dauert länger als üblich, zum Beispiel beim ersten Mal oder in schwachem Netz."
+        Phase.READY -> "Aufbau hat ${time(seconds)} gedauert." + if (way == TorWay.DIRECT) "" else " Läuft über eine Bridge (${way.label})."
     }
 
     companion object {

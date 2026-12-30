@@ -107,6 +107,12 @@ anderen offenen Steuernachrichten werden verworfen. Ist etwas nicht lesbar, ersc
 - **Kein stilles Ausweichen:** Kommt Tor nicht durch, wartet die Nachricht. Direkt gesendet wird nur nach Zustimmung (10 Minuten) oder wenn
   Tor in den Einstellungen aus ist
 - Tor läuft in einem eigenen Prozess und ist nur über eine Datei im privaten Ordner der App erreichbar, nicht über einen offenen Port
+- **Bridges (ab 2.12.0):** Kommt Tor nicht durch, versucht es die App nach etwa 12 Sekunden über mitgelieferte öffentliche obfs4-Bridges,
+  danach über Snowflake. Der letzte Weg, der ging, wird bis zu 6 Stunden zuerst probiert. Einstellbar sind auch „Immer“ und eine eigene Bridge.
+  Dann verbindet sich Tor nie direkt. Fehlt die Bibliothek oder geht keine Bridge, bleibt die Nachricht liegen
+- Über eine Bridge gelten doppelte Wartezeiten, weil Wege dort länger zum Entstehen brauchen
+- Nur solange eine Bridge benutzt wird, lauscht die Bibliothek [IPtProxy](https://github.com/tladesignz/IPtProxy) auf einem Port, der nur auf dem
+  Handy selbst erreichbar ist (`127.0.0.1`). Andere Apps auf dem Handy könnten ihn mitbenutzen, um die Bridge zu erreichen. An Tor, Nachrichten oder Schlüssel kommen sie darüber nicht
 - Bibliothek: [tor-android](https://github.com/guardianproject/tor-android) des Guardian Project mit Tor, OpenSSL, libevent, zlib, zstd und xz. Lizenzen: [`third-party-licenses.md`](third-party-licenses.md)
 
 ## Grenzen
@@ -115,7 +121,8 @@ anderen offenen Steuernachrichten werden verworfen. Ist etwas nicht lesbar, ersc
   Nachrichten sieht er sie weiterhin, außer „Über Tor empfangen“ ist an (ab 2.9.0, ab Werk aus). Dann läuft auch das über Tor. Aerox-ID
   und Verbindungszeiten sieht er in jedem Fall. Bis 2.3.0 oder ohne Tor kann ein manipulierter Server beides vergleichen und den Absender oft erraten.
 - **Wenige Nutzer:** Tor verbirgt, woher eine Nachricht kommt, nicht wann. Sind nur wenige Handys verbunden, lässt sich aus Zeitpunkten raten.
-- **Tor ist erkennbar:** Der Internetanbieter sieht, dass das Handy Tor nutzt. Manche Netze sperren es.
+- **Tor ist erkennbar:** Der Internetanbieter sieht, dass das Handy Tor nutzt. Manche Netze sperren es. Bridges erschweren beides, verhindern es
+  aber nicht sicher: Die mitgelieferten sind öffentlich bekannt. Eine Bridge sieht die IP-Adresse des Handys, wie sonst der erste Tor-Knoten
 - **Kontaktaufnahme:** Ohne gültige Einladung laufen Anfrage, Annahme, erster Schlüsselaustausch und die Verteilung des ersten Ausweises
   angemeldet. Mit Einladung sieht der Server, dass jemand angefragt wird, aber nicht von wem. Beim Scannen sind beide Handys oft im selben WLAN:
   Ohne Tor lässt sich die Anfrage über die IP-Adresse leicht zuordnen.

@@ -69,6 +69,9 @@ object Tor {
             override fun onServiceDisconnected(name: ComponentName?) { restartWatch() } // Android startet den Prozess neu.
         }
         TorNode.setReceiving(c, Receive.viaTor)
+        TorNode.setCalling(c, calling)
+        // Ließe sich die Wahl nicht aufschreiben, ginge Tor vielleicht direkt ins Netz, obwohl es das nicht soll.
+        if (!TorNode.setBridges(c, AppSettings.values.bridgeMode, AppSettings.values.ownBridges) && AppSettings.values.bridgeMode != BridgeMode.AUTO) return
         startedAt = SystemClock.elapsedRealtime()
         restartWatch()
         connection = conn
@@ -147,9 +150,9 @@ object Tor {
         if (!hasNetwork()) return TorProgress(TorProgress.Phase.NO_NETWORK, receiving = receiving)
         val watch = if (receiving) Receive.watch else pathWatch
         val seconds = watch.seconds(SystemClock.elapsedRealtime())
-        if (watch.isDone()) return TorProgress(TorProgress.Phase.READY, 100, seconds, receiving)
-        val percent = TorNode.percent(c)
-        return TorProgress(if (percent < 100) TorProgress.Phase.STARTING else TorProgress.Phase.CONNECTING, percent, seconds, receiving)
+        val (percent, way) = TorNode.stand(c)
+        if (watch.isDone()) return TorProgress(TorProgress.Phase.READY, 100, seconds, receiving, way)
+        return TorProgress(if (percent < 100) TorProgress.Phase.STARTING else TorProgress.Phase.CONNECTING, percent, seconds, receiving, way)
     }
 
     // ---- Anrufe ---------------------------------------------------------------------------------------------
@@ -160,6 +163,7 @@ object Tor {
 
     fun beginCall(context: Context) {
         calling = true
+        TorNode.setCalling(context.applicationContext, true)
         start(context)
     }
 
@@ -168,7 +172,7 @@ object Tor {
         if (!calling) return
         calling = false
         if (connection != null) command(TorNode.ACTION_CALL_CLOSE)
-        app?.let { TorNode.callSocketFile(it).delete() }
+        app?.let { TorNode.callSocketFile(it).delete(); TorNode.setCalling(it, false) }
         if (!(AppSettings.values.sendViaTor || Receive.viaTor)) stop()
     }
 
@@ -230,6 +234,23 @@ object Tor {
         try { c.startService(Intent(c, TorNode::class.java).setAction(TorNode.ACTION_MODE)) } catch (_: Exception) {}
         TorPaths.drop()
     }
+
+    /** Der Umgang mit Sperren wurde umgestellt. */
+    fun bridgesChanged() {
+        val c = app ?: return
+        if (connection == null) return
+        restartWatch()
+        Receive.reset()
+        if (!TorNode.setBridges(c, AppSettings.values.bridgeMode, AppSettings.values.ownBridges)) return stop()
+        command(TorNode.ACTION_BRIDGES)
+        TorPaths.drop()
+    }
+
+    /**
+     * Über eine Bridge dauert alles etwa doppelt so lang. Mit der üblichen Geduld verwürfe [slow] einen Weg, der kurz vor dem
+     * Ziel ist, und der nächste käme genauso wenig an. Alle Wartezeiten beim Verbinden werden damit malgenommen.
+     */
+    internal fun patience(): Int = if (app?.let { TorNode.stand(it).second != TorWay.DIRECT } == true) 2 else 1
 
     /** Ein Weg zum Server braucht zu lange. */
     @Synchronized

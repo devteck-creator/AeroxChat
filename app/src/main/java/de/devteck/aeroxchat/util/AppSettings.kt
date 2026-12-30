@@ -5,6 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import de.devteck.aeroxchat.crypto.SecureFileStore
+import de.devteck.aeroxchat.tor.BridgeMode
+import de.devteck.aeroxchat.tor.Bridges
 import org.json.JSONObject
 import java.io.File
 
@@ -22,6 +24,10 @@ object AppSettings {
         val sendViaTor: Boolean = true,
         /** Auch Empfangen und Anmelden laufen über Tor. Setzt [sendViaTor] voraus, sonst zeigte das Senden die IP-Adresse doch. */
         val receiveViaTor: Boolean = false,
+        /** Wie Tor mit Sperren im Netz umgeht. */
+        val bridgeMode: BridgeMode = BridgeMode.AUTO,
+        /** Selbst eingetragene Bridges, nur bei [BridgeMode.OWN] benutzt. */
+        val ownBridges: List<String> = emptyList(),
         /** Die Frage nach der Ausnahme vom Akku-Sparen erscheint nur einmal von selbst. */
         val batteryAsked: Boolean = false,
         val lockedCallAsked: Boolean = false,
@@ -69,6 +75,8 @@ object AppSettings {
         put("hideNotificationNames", v.hideNotificationNames)
         put("sendViaTor", v.sendViaTor)
         put("receiveViaTor", v.receiveViaTor)
+        put("bridgeMode", v.bridgeMode.name)
+        put("ownBridges", v.ownBridges.joinToString("\n"))
         put("batteryAsked", v.batteryAsked)
         put("lockedCallAsked", v.lockedCallAsked)
         put("themeMode", v.themeMode)
@@ -78,12 +86,17 @@ object AppSettings {
     fun fromJson(json: String): Values {
         val o = JSONObject(json)
         val delay = o.optLong("lockDelayMs", DEFAULT_LOCK_DELAY_MS)
+        val own = o.optString("ownBridges").lines().mapNotNull(Bridges::parse)
+        // Steht dort etwas Unbekanntes, geht Tor im Zweifel nie direkt ins Netz.
+        val mode = o.optString("bridgeMode").let { name -> if (name.isEmpty()) BridgeMode.AUTO else BridgeMode.entries.find { it.name == name } ?: BridgeMode.ALWAYS }
         return Values(
             screenshotProtection = o.optBoolean("screenshotProtection", true),
             lockDelayMs = if (delay in LOCK_DELAY_OPTIONS) delay else DEFAULT_LOCK_DELAY_MS,
             hideNotificationNames = o.optBoolean("hideNotificationNames", false),
             sendViaTor = o.optBoolean("sendViaTor", true) || o.optBoolean("receiveViaTor", false),
             receiveViaTor = o.optBoolean("receiveViaTor", false),
+            bridgeMode = if (mode == BridgeMode.OWN && own.isEmpty()) BridgeMode.ALWAYS else mode,
+            ownBridges = own,
             batteryAsked = o.optBoolean("batteryAsked", false),
             lockedCallAsked = o.optBoolean("lockedCallAsked", false),
             themeMode = o.optInt("themeMode", THEME_DARK).let { if (it in THEME_SYSTEM..THEME_DARK) it else THEME_DARK }
@@ -101,7 +114,7 @@ object AppSettings {
             if (f.exists()) fromJson(SecureFileStore.readText(f)) else Values()
         } catch (_: Exception) {
             // Unlesbar: Ob der Empfang über Tor eingeschaltet war, ist unbekannt. Im Zweifel nie von selbst direkt verbinden.
-            Values(receiveViaTor = true)
+            Values(receiveViaTor = true, bridgeMode = BridgeMode.ALWAYS)
         }
         de.devteck.aeroxchat.security.AppLockState.relockAfterMs = values.lockDelayMs
     }
@@ -111,7 +124,7 @@ object AppSettings {
         values = next
         de.devteck.aeroxchat.security.AppLockState.relockAfterMs = next.lockDelayMs
         try {
-            SecureFileStore.writeText(File(context.applicationContext.filesDir, FILE_NAME), toJson(next))
+            SecureFileStore.writeText(File(context.applicationContext.filesDir, FILE_NAME), toJson(next), durable = true)
         } catch (e: Exception) {
             android.util.Log.e("AppSettings", "Speichern fehlgeschlagen: ${e.javaClass.simpleName}")
         }

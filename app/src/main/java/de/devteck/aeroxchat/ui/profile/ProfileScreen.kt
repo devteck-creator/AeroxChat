@@ -613,6 +613,7 @@ fun ProfileScreen(
                         onValueChange = { if (it.length <= 6) pinInput = it.filter { c -> c.isDigit() } },
                         label = { Text("Neue PIN (4-6 Ziffern)", color = AppTextMuted) },
                         singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         shape = RoundedCornerShape(12.dp),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -632,6 +633,7 @@ fun ProfileScreen(
                             onValueChange = { if (it.length <= 6) confirmPinInput = it.filter { c -> c.isDigit() } },
                             label = { Text("PIN bestätigen", color = AppTextMuted) },
                             singleLine = true,
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                             shape = RoundedCornerShape(12.dp),
                             colors = OutlinedTextFieldDefaults.colors(

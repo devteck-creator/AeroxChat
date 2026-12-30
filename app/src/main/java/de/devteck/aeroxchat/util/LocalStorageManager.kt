@@ -17,7 +17,7 @@ object LocalStorageManager {
      * So bleibt bei einem Absturz die alte, vollständige Datei erhalten.
      */
     fun writeFileAtomically(file: File, content: String) {
-        de.devteck.aeroxchat.crypto.SecureFileStore.writeAtomically(file, content.toByteArray(Charsets.UTF_8))
+        de.devteck.aeroxchat.crypto.SecureFileStore.writeAtomically(file, content.toByteArray(Charsets.UTF_8), durable = true)
     }
 
     /** Speichert die PIN nur noch als Hash mit Salt. `null` oder leer deaktiviert die Sperre. */

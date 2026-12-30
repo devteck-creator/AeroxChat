@@ -151,7 +151,7 @@ object VaultKeys {
                         .put("wrapped", Base64.getEncoder().encodeToString(authorized.doFinal(raw)))
                         .put("iv", Base64.getEncoder().encodeToString(authorized.iv))
                     exclusive {
-                        SecureFileStore.writeText(File(dir, Vault.KEY_FILE), o.toString())
+                        SecureFileStore.writeText(File(dir, Vault.KEY_FILE), o.toString(), durable = true)
                         Vault.unlockWith(SecretKeySpec(raw, "AES"))
                         Vault.convertAll(dir, intoVault = true)
                         LocalStorageManager.saveContacts(context, LocalStorageManager.getContacts(context))
