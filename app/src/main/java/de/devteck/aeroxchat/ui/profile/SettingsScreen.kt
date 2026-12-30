@@ -564,7 +564,7 @@ private fun CallsViaServerRow() {
             title = { Text("Anrufe über den Server?", color = AppOnBackground) },
             text = {
                 Text(
-                    "Das Gespräch bleibt Ende-zu-Ende verschlüsselt, mithören kann der Server nicht. Er sieht dann aber deine IP-Adresse und die deines Kontakts, wann ihr telefoniert und wie lange. Über Tor sieht er das nicht.\n\nDafür steht die Verbindung meist schneller. Sperrt dein Netz Tor, hilft das nur, wenn auch „Über Tor senden“ aus ist: Sonst geht das Klingeln weiter über Tor.\n\nDas gilt nur mit Kontakten, die es auch eingeschaltet haben. Bei allen anderen läuft der Anruf weiter über Tor.",
+                    "Das Gespräch bleibt Ende-zu-Ende verschlüsselt, mithören kann der Server nicht. Er sieht dann aber deine IP-Adresse und die deines Kontakts, wann ihr telefoniert und wie lange. Über Tor sieht er das nicht.\n\nDafür steht die Verbindung meist schneller. Sperrt dein Netz Tor, hilft das nur, wenn auch „Über Tor senden“ aus ist: Sonst geht das Klingeln weiter über Tor.\n\nDas gilt nur mit Kontakten, die es auch eingeschaltet haben. Bei allen anderen läuft das Gespräch über Tor, der Server sieht aber deine IP-Adresse, wenn du anrufst.",
                     color = AppTextMuted
                 )
             },

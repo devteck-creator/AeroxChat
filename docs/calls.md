@@ -20,6 +20,8 @@ Einschaltbar unter „Tor & Bridges“ mit „Anrufe über den Server“. Der Se
 
 - **Nur wenn beide es eingeschaltet haben.** Der Anrufer bietet zuerst den Server an und nach etwa 3 Sekunden zusätzlich Tor, wenn bis dahin
   keine Verbindung steht. Wer den Weg nicht eingeschaltet hat, übergeht das erste Angebot, ohne sich beim Server für das Gespräch zu melden. Es klingelt dann über Tor
+- **Hat ihn nur der Anrufer eingeschaltet,** meldet sich sein Handy trotzdem beim Server und wartet dort. Der Server sieht dann seine IP-Adresse
+  und den Zeitpunkt, das Gespräch selbst läuft über Tor
 - **Kein stilles Ausweichen.** Kommt ein Anruf über Tor nicht durch, wechselt die App nie von selbst zum Server
 - Wer Tor ausschaltet, schaltet diesen Weg mit ein, der Dialog davor sagt das. Wer Tor schon vor dem Update aus hatte, telefoniert weiter
   über Tor, bis er den Schalter selbst umlegt

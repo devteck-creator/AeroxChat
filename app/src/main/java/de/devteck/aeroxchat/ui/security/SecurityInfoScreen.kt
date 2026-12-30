@@ -195,7 +195,7 @@ fun SecurityInfoScreen(
                 icon = Icons.Default.Dns,
                 title = "Anrufe über den Server",
                 subtitle = "Ab Werk aus, nur wenn ihr es beide wollt",
-                description = "Schaltet ihr es beide ein (Einstellungen, Tor & Bridges), reicht unser Server die verschlüsselten Pakete zwischen euren Handys weiter, statt dass sie durch Tor gehen. Mithören kann er nicht, die Schlüssel haben nur eure Handys. Er sieht aber eure beiden IP-Adressen, wann ihr telefoniert und wie lange, und kann daran erkennen, wer mit wem spricht. Gespeichert wird davon nichts. Schaltest du Tor aus, ist dieser Weg mit eingeschaltet. Von selbst wechselt die App nie dorthin. Auf dem Anruf-Bildschirm steht immer, welchen Weg ein Gespräch nimmt."
+                description = "Schaltet ihr es beide ein (Einstellungen, Tor & Bridges), reicht unser Server die verschlüsselten Pakete zwischen euren Handys weiter, statt dass sie durch Tor gehen. Mithören kann er nicht, die Schlüssel haben nur eure Handys. Er sieht aber eure beiden IP-Adressen, wann ihr telefoniert und wie lange, und kann daran erkennen, wer mit wem spricht. Gespeichert wird davon nichts. Hast nur du es eingeschaltet, läuft das Gespräch über Tor, der Server sieht aber deine IP-Adresse, wenn du anrufst. Schaltest du Tor aus, ist dieser Weg mit eingeschaltet. Von selbst wechselt die App nie dorthin. Auf dem Anruf-Bildschirm steht immer, welchen Weg ein Gespräch nimmt."
             )
 
             SecurityFeatureCard(
