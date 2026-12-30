@@ -29,7 +29,8 @@ Eine Nachricht enthält für den Server keinen Absender mehr. Er sieht Empfänge
 `"AX6." + Base64(Kopf) + "." + Inhalt`
 
 - Kopf: Version(1) | Nummer(8) | Einmalschlüssel P-256(65) | IV(12) | AES-256-GCM-Chiffretext
-- Klartext: Absender, Nachrichtennummer, Art, innerer Kopf, je mit Länge(4), aufgefüllt auf mindestens 1 KB
+- Klartext: Absender, Nachrichtennummer, Art, innerer Kopf, ab 2.14.0 Frage nach der Bestätigung (32 Zeichen), je mit Länge(4),
+  aufgefüllt auf mindestens 1 KB
 - AAD: Kopf bis zum IV und Aerox-ID des Empfängers
 - Schlüssel: HKDF-SHA256 über ECDH(Einmalschlüssel, Umschlagschlüssel) und Geheimwert
 - Inhalt: der schon verschlüsselte Inhalt der AX5-Nachricht, unverändert
@@ -88,6 +89,25 @@ Verlaufs bestätigt. Ablehnung und Abbruch beenden nur die passende Anfrage, ein
 
 Mit dem Zustellausweis angenommen werden nur AX2 bis AX5 und unterschriebene Schlüssel (`KEYS3`) von bestätigten Kontakten. Anfragen, Bestätigungen und alle
 anderen offenen Steuernachrichten werden verworfen. Ist etwas nicht lesbar, erscheint kein Hinweis im Chat des angeblichen Absenders.
+
+## Sofortige Empfangsbestätigung (ab 2.14.0)
+
+Der zweite Haken wartet nicht mehr auf die verschlüsselte Bestätigung. Sie kommt weiterhin 2 bis 15 Sekunden verzögert, denn eine sofortige
+Nachricht zurück würde dem Server zeigen, wer geschrieben hat.
+
+1. Der Absender lässt die anonyme Verbindung seiner Nachricht offen und fragt darüber `POST /api/v1/arrived` mit der Nummer der Hülle
+2. Hat das Handy des Empfängers die Nachricht gespeichert, schickt es über seine angemeldete Verbindung `{"got": [Nummer, Nachweis]}`
+3. Der Server reicht den Nachweis an die wartende Verbindung weiter. Nach 45 Sekunden antwortet er ohne
+
+- Frage und Nachweis: je HMAC-SHA256 über die innere Nachrichtennummer, gekürzt auf 16 Byte, mit dem Schlüssel, den beide Kontakte auch für
+  Anrufe teilen. Der Server kann den Nachweis nicht fälschen
+- Der Empfänger antwortet nur, wenn die Frage in der Hülle stimmt. Sonst könnte ein Kontakt unter fremdem Namen testen, wen er kennt
+- Je Nachricht nur einmal und mit einer zufälligen Pause bis zu einer halben Sekunde
+- Geht auch bei gesperrter App: Dann liegt die Nachricht verschlüsselt auf dem Handy, gelesen ist sie nicht
+- Der Nachweis ändert nur die Anzeige. Aufgehoben und notfalls erneut gesendet wird die Nachricht, bis die verschlüsselte Bestätigung da ist
+- Der Server sieht zusätzlich, wie lange die anonyme Verbindung offen bleibt. Verliert das Handy des Absenders in diesen Sekunden das Netz,
+  enden seine Verbindungen gleichzeitig. Ein Betreiber, der darauf achtet, könnte sie dann eher zusammenbringen
+- Ein Kontakt erfährt dadurch schneller als bisher, ob das andere Handy gerade verbunden ist
 
 ## Senden über Tor (ab 2.4.0)
 

@@ -36,7 +36,11 @@ object SealedEnvelope {
     private val random = SecureRandom()
 
     /** [payload]: ganze innere Nachricht, oder nur ihr Kopf, wenn der Inhalt außerhalb steht. */
-    data class Inner(val senderId: String, val messageId: String, val msgType: String, val payload: String)
+    data class Inner(
+        val senderId: String, val messageId: String, val msgType: String, val payload: String,
+        /** Ab 2.14.0, siehe [ArrivalProof.ask]. Ältere Versionen überlesen das Feld, von ihnen kommt es leer. */
+        val ask: String = ""
+    )
 
     /** [bodyAt]: ab hier steht der Inhalt im Text, -1: Es gibt keinen. */
     class Opened(val inner: Inner, val bodyAt: Int)
@@ -45,7 +49,7 @@ object SealedEnvelope {
 
     /** [minPlain]: Mindestgröße der verschlüsselten Kopfdaten. */
     fun seal(inner: Inner, bodyB64: String, recipientId: String, keyId: Long, key: PublicKey, secret: ByteArray, minPlain: Int = MIN_PLAIN): String {
-        val fields = listOf(inner.senderId, inner.messageId, inner.msgType, inner.payload).map { it.toByteArray(Charsets.UTF_8) }
+        val fields = listOf(inner.senderId, inner.messageId, inner.msgType, inner.payload, inner.ask).map { it.toByteArray(Charsets.UTF_8) }
         val used = fields.sumOf { 4 + it.size }
         val plain = ByteBuffer.allocate(maxOf(minPlain, PaddedBody.paddedSize(used)))
         fields.forEach { plain.putInt(it.size).put(it) }
@@ -96,7 +100,7 @@ object SealedEnvelope {
                 require(n in 0..plain.remaining())
                 return String(ByteArray(n).also { plain.get(it) }, Charsets.UTF_8)
             }
-            return Opened(Inner(field(), field(), field(), field()), if (dot + 1 < text.length) dot + 1 else -1)
+            return Opened(Inner(field(), field(), field(), field(), if (plain.remaining() >= 4) field() else ""), if (dot + 1 < text.length) dot + 1 else -1)
         } catch (e: MessageCrypto.DecryptException) {
             throw e
         } catch (_: Exception) {

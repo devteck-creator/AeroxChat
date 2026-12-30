@@ -48,23 +48,27 @@ internal object AnonymousClient {
             .build()
     }
 
-    /** Ein Weg kann mitten in der Übertragung hängen bleiben. Bei [small] fällt das schnell auf, der nächste Versuch nimmt einen anderen. */
-    fun viaTor(second: Boolean, small: Boolean): OkHttpClient {
+    /** Ein Weg kann mitten in der Übertragung hängen bleiben. Bei [small] fällt das schnell auf, der nächste Versuch nimmt einen anderen.
+     *  [keep]: Die Verbindung bleibt nach der Nachricht noch für [ArrivalWait] offen. */
+    fun viaTor(second: Boolean, small: Boolean, keep: Boolean = false): OkHttpClient {
         val wait = if (!small) 60L else (if (second) 30L else 7L) * Tor.patience()
         return tor.newBuilder()
             .readTimeout(wait, TimeUnit.SECONDS)
             .writeTimeout(wait, TimeUnit.SECONDS)
             .socketFactory(TorSocketFactory(second))
-            .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
+            .connectionPool(pool(keep))
             .build()
     }
 
     /** Der direkte Weg, ohne Tor. */
-    fun fresh(): OkHttpClient {
+    fun fresh(keep: Boolean = false): OkHttpClient {
         val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
         return base.newBuilder()
             .sslSocketFactory(tls.socketFactory, trust)
-            .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
+            .connectionPool(pool(keep))
             .build()
     }
+
+    /** Jeder Client hat seinen eigenen Vorrat: Zwei Nachrichten teilen sich nie eine Verbindung. */
+    private fun pool(keep: Boolean) = ConnectionPool(if (keep) 1 else 0, if (keep) 3 else 1, TimeUnit.SECONDS)
 }

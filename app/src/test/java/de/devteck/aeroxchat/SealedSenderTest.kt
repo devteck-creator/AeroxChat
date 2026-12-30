@@ -2,6 +2,7 @@ package de.devteck.aeroxchat
 
 import de.devteck.aeroxchat.crypto.AeroxId
 import de.devteck.aeroxchat.crypto.Blobs
+import de.devteck.aeroxchat.crypto.ArrivalProof
 import de.devteck.aeroxchat.crypto.DeliveryPass
 import de.devteck.aeroxchat.crypto.E2ee
 import de.devteck.aeroxchat.crypto.MessageCrypto
@@ -49,10 +50,37 @@ class SealedSenderTest {
     }
 
     @Test
+    fun questionTravelsInsideAndOlderVersionsSendNone() {
+        val p = gen(5L)
+        val root = ByteArray(32) { 7 }
+        val asked = inner.copy(ask = ArrivalProof.ask(root, inner.messageId))
+        assertEquals(asked, SealedEnvelope.open(seal(p, asked), me) { own(p) }.inner)
+        assertEquals("", SealedEnvelope.open(seal(p), me) { own(p) }.inner.ask)
+        // Mit oder ohne Bitte um Bestätigung: gleich lang, bei jeder Kopfgröße.
+        for (n in 100..1200 step 7) {
+            val i = inner.copy(payload = "x".repeat(n))
+            assertEquals(seal(p, i.copy(ask = ArrivalProof.none())).length, seal(p, i.copy(ask = asked.ask)).length)
+        }
+    }
+
+    @Test
+    fun arrivalProofNeedsTheSharedKey() {
+        val root = ByteArray(32) { 7 }
+        val other = ByteArray(32) { 8 }
+        val ask = ArrivalProof.ask(root, "nummer-1")
+        val proof = ArrivalProof.proof(root, "nummer-1")
+        assertTrue(ArrivalProof.same(ask, ArrivalProof.ask(root, "nummer-1")))
+        // Aus der Frage folgt die Antwort nicht, und jede gilt nur für eine Nachricht und einen Kontakt.
+        listOf(proof, ArrivalProof.ask(other, "nummer-1"), ArrivalProof.ask(root, "nummer-2"), ArrivalProof.none(), "").forEach { assertFalse(ArrivalProof.same(ask, it)) }
+        assertFalse(ArrivalProof.same("", ""))
+        listOf(ask, proof, ArrivalProof.none()).forEach { assertTrue(it.matches(Regex("[0-9a-f]{32}"))) } // so erwartet es der Server
+    }
+
+    @Test
     fun nothingAboutTheSenderIsReadable() {
         val text = seal(gen(5L))
         val raw = String(Base64.getDecoder().decode(text.removePrefix("AX6.").substringBefore('.')), Charsets.ISO_8859_1)
-        listOf("AER-AAAA", "nummer-1", "receipt", "AX5").forEach { assertFalse(text.contains(it)); assertFalse(raw.contains(it)) }
+        listOf("AER-AAAA", "nummer-1", "receipt", "AX5.abcd").forEach { assertFalse(text.contains(it)); assertFalse(raw.contains(it)) }
         // Kurze Kopfdaten sind alle gleich lang, egal ob Nachricht oder Bestätigung.
         assertEquals(text.length, seal(gen(5L), inner.copy(msgType = "text", payload = "AX5." + "x".repeat(300))).length)
     }

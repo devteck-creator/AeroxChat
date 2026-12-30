@@ -233,6 +233,10 @@ object Received {
     }
 
     @Synchronized
+    fun has(dir: File, senderId: String, messageId: String): Boolean =
+        messageId.isNotBlank() && Delivery.hash(senderId, messageId).let { key -> load(dir).any { it.key == key } }
+
+    @Synchronized
     fun check(dir: File, senderId: String, messageId: String, now: Long = System.currentTimeMillis()): State {
         if (messageId.isBlank()) return State.NEW
         val items = load(dir)

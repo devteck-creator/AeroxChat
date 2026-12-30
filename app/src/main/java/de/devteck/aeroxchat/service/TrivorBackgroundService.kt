@@ -308,8 +308,38 @@ class TrivorBackgroundService : Service() {
             fetched.finished(env.ref)
             val again = space.succeeded() or (size > SecureNetworkClient.LARGE_POLL && largeSpace.succeeded())
             if (again && !largeSpace.isShort) NotificationHelper.hideNoSpace(applicationContext)
+            sayArrived(env)
         }
         return ok
+    }
+
+    /** Schon gemeldete Nachrichten: Jede nur einmal, sonst ließe sich mit Wiederholungen unbemerkt messen, wann das Handy antwortet. */
+    private val saidArrived = object : LinkedHashMap<String, Unit>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Unit>?): Boolean = size > 500
+    }
+
+    /**
+     * Meldet dem wartenden Absender sofort, dass die Nachricht auf diesem Handy liegt, auch bei gesperrter App. Über die eigene
+     * angemeldete Verbindung: Dass sie hier angekommen ist, weiß der Server ohnehin. Von wem sie ist, erfährt er dabei nicht.
+     */
+    private fun sayArrived(raw: EncryptedMessageEnvelope) {
+        if (!de.devteck.aeroxchat.crypto.SealedEnvelope.isSealed(raw.encryptedPayloadBase64)) return
+        serviceScope.launch {
+            try {
+                val env = Passes.unwrap(applicationContext, raw) ?: return@launch
+                if (env.viaInvite || env.arrival.isEmpty()) return@launch
+                val contact = LocalStorageManager.findContact(applicationContext, env.senderId)?.takeIf { !it.isPending && !it.removedByPeer } ?: return@launch
+                val root = contact.call?.takeIf { it.peer.isNotEmpty() }?.root(env.recipientId, contact.trivorId) ?: return@launch
+                val proof = de.devteck.aeroxchat.crypto.ArrivalProof
+                if (!proof.same(proof.ask(root, env.messageId), env.arrival)) return@launch
+                // Offen: nur, was wirklich im Chat steht. Gesperrt liegt sie im Briefkasten.
+                val dir = applicationContext.filesDir
+                if (!Vault.isLocked(dir) && !de.devteck.aeroxchat.util.Received.has(dir, env.senderId, env.messageId)) return@launch
+                if (synchronized(saidArrived) { saidArrived.put("${contact.trivorId}:${env.messageId}", Unit) } != null) return@launch
+                delay((100L..500L).random()) // Die genaue Antwortzeit verriete, ob das Handy gerade benutzt wird.
+                webSocketClient?.sendText(org.json.JSONObject().put("got", org.json.JSONArray().put(raw.messageId).put(proof.proof(root, env.messageId))).toString())
+            } catch (_: Exception) {}
+        }
     }
 
     private fun noSpace(size: Int) {

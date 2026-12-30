@@ -99,6 +99,14 @@ object Outbox {
         LocalStorageManager.updateMessageSendStatus(context.applicationContext, contactId, messageId, SendStatus.DELIVERED)
     }
 
+    /**
+     * Das Handy des Empfängers hat die Nachricht eben gespeichert: zweiter Haken. Aufgehoben bleibt sie trotzdem, bis die
+     * verschlüsselte Bestätigung kommt. Erst die sagt, dass sie sich auch lesen ließ.
+     */
+    private fun reached(app: Context, contactId: String, messageId: String) = try {
+        LocalStorageManager.updateMessageSendStatus(app, contactId, messageId, SendStatus.DELIVERED)
+    } catch (_: Exception) {}
+
     /** Eine Bestätigung kann den Status zugleich ändern: Danach darf hier nichts anderes mehr stehen bleiben. */
     private fun setStatus(app: Context, contactId: String, messageId: String, value: String) {
         LocalStorageManager.updateMessageSendStatus(app, contactId, messageId, if (arrived.has(contactId, messageId)) SendStatus.DELIVERED else value)
@@ -314,7 +322,7 @@ object Outbox {
         }
         // Liegt die Nachricht auf dem Gerät, muss sie während der Übertragung nicht doppelt im Speicher bleiben.
         if (meta != null) prepared = null
-        var result = client.sendMessage(wire, e2ee.address(app, wire)) { tracked && arrived.has(envelope.recipientId, envelope.messageId) }
+        var result = client.sendMessage(wire, e2ee.address(app, wire), if (tracked) ({ reached(app, envelope.recipientId, envelope.messageId) }) else null) { tracked && arrived.has(envelope.recipientId, envelope.messageId) }
         val rejected = (result.exceptionOrNull() as? SendFailedException)?.error == SendError.PASS_REJECTED
         if (rejected) {
             de.devteck.aeroxchat.crypto.Passes.rejected(app, wire.recipientId, wire.pass)
@@ -468,7 +476,7 @@ object Outbox {
                 Unacked.reschedule(dir, m, sent = false)
                 continue
             }
-            val result = client.sendMessage(wire, de.devteck.aeroxchat.crypto.E2ee.address(app, wire))
+            val result = client.sendMessage(wire, de.devteck.aeroxchat.crypto.E2ee.address(app, wire), { reached(app, contact.trivorId, m.messageId) })
             val error = (result.exceptionOrNull() as? SendFailedException)?.error
             // Kein Fehlversuch: Der Termin bleibt, auch die übrigen kommen beim nächsten Mal.
             if (error == SendError.NO_TOR) {

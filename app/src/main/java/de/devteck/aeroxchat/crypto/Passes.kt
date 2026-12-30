@@ -98,8 +98,11 @@ object Passes {
     /** Verpackt eine fertig verschlüsselte Nachricht. [payload]: alles, oder nur der Kopf, wenn [bodyB64] nicht leer ist. */
     fun wrap(contact: Contact, env: EncryptedMessageEnvelope, payload: String, bodyB64: String = ""): EncryptedMessageEnvelope {
         val secret = Base64.getDecoder().decode(contact.passSecretBase64)
+        // Nur für Chat-Nachrichten, nicht für Bestätigungen und Klingeln.
+        val root = if (env.msgType == de.devteck.aeroxchat.util.Delivery.MSG_TYPE || env.msgType == de.devteck.aeroxchat.call.CallSignal.MSG_TYPE) null
+            else contact.call?.takeIf { it.ready }?.root(env.senderId, contact.trivorId)
         val sealed = SealedEnvelope.seal(
-            SealedEnvelope.Inner(env.senderId, env.messageId, env.msgType, payload), bodyB64,
+            SealedEnvelope.Inner(env.senderId, env.messageId, env.msgType, payload, root?.let { ArrivalProof.ask(it, env.messageId) } ?: ArrivalProof.none()), bodyB64,
             env.recipientId, contact.passId, MessageCrypto.publicKeyFromX509(contact.passKeyBase64), secret
         )
         return env.copy(
@@ -108,7 +111,8 @@ object Passes {
             encryptedPayloadBase64 = sealed,
             msgType = "text",
             durationMs = 0L,
-            pass = DeliveryPass.header(contact.publicKeyBase64, contact.passId, contact.passSig)
+            pass = DeliveryPass.header(contact.publicKeyBase64, contact.passId, contact.passSig),
+            arrival = root?.let { ArrivalProof.proof(it, env.messageId) } ?: ""
         )
     }
 
@@ -178,7 +182,8 @@ object Passes {
                 messageId = inner.messageId, senderId = inner.senderId, msgType = inner.msgType, durationMs = 0L, anonymous = true,
                 encryptedPayloadBase64 = if (opened.bodyAt >= 0) env.encryptedPayloadBase64 else inner.payload,
                 sealedHead = if (opened.bodyAt >= 0) inner.payload else "",
-                bodyAt = opened.bodyAt.coerceAtLeast(0)
+                bodyAt = opened.bodyAt.coerceAtLeast(0),
+                arrival = inner.ask
             ).takeIf { inner.messageId.isNotBlank() && !SealedEnvelope.isSealed(inner.payload) }
         } catch (_: Exception) {
             // Nicht an einen Ausweis gerichtet: vielleicht an die Einladung aus dem QR-Code.

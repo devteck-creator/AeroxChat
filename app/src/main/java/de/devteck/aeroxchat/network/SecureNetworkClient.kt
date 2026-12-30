@@ -47,7 +47,9 @@ data class EncryptedMessageEnvelope(
      */
     val longId: String = "",
     /** Eingehend: Nummer dieses Exemplars beim Server. Er löscht es erst nach der Bestätigung, siehe Fetched. */
-    val ref: String = ""
+    val ref: String = "",
+    /** Sofortige Empfangsbestätigung, siehe ArrivalProof. Ausgehend: der erwartete Nachweis. Eingehend: die Frage danach. */
+    val arrival: String = ""
 )
 
 /** Die Übertragung wartender Nachrichten ist abgerissen oder passte nicht in den Speicher. Sie liegen noch beim Server. */
@@ -106,14 +108,18 @@ class SecureNetworkClient(
      * Relays an E2E encrypted message envelope to the vServer with automatic 3-attempt retry.
      * [address]: Adresse des Empfängers beim Server, siehe [WireId]. Mit Ausweis ergibt sie sich aus diesem.
      */
-    /** [arrived]: Der Empfänger hat sie inzwischen bestätigt, dann ist kein weiterer Versuch nötig. */
+    /**
+     * [arrived]: Der Empfänger hat sie inzwischen bestätigt, dann ist kein weiterer Versuch nötig.
+     * [onArrived]: läuft kurz danach, sobald sein Handy sie gespeichert hat, falls es das sofort meldet.
+     */
     suspend fun sendMessage(
-        envelope: EncryptedMessageEnvelope, address: String = envelope.recipientId, arrived: () -> Boolean = { false }
+        envelope: EncryptedMessageEnvelope, address: String = envelope.recipientId, onArrived: (() -> Unit)? = null, arrived: () -> Boolean = { false }
     ): Result<Boolean> = withContext(Dispatchers.IO) {
         val sealed = de.devteck.aeroxchat.crypto.SealedEnvelope.isSealed(envelope.encryptedPayloadBase64)
         // An eine kurze ID stellt der Server nicht zu. Die Nachricht wartet, bis die lange oder der Schlüssel da ist.
         if (!sealed && !de.devteck.aeroxchat.crypto.AeroxId.isFull(address))
             return@withContext Result.failure(SendFailedException(SendError.OTHER, "lange Aerox-ID fehlt"))
+        val waits = sealed && onArrived != null && envelope.arrival.isNotEmpty()
         var lastException: Exception? = null
         for (attempt in 1..3) {
             if (attempt > 1 && arrived()) return@withContext Result.success(true)
@@ -143,8 +149,14 @@ class SecureNetworkClient(
                     .build()
 
                 // Ohne Absenderangabe nie über die angemeldete Verbindung: Daran wäre der Absender zu erkennen.
-                (if (viaTor) AnonymousClient.viaTor(second = attempt > 1, small = envelope.encryptedPayloadBase64.length <= SMALL) else if (sealed) AnonymousClient.fresh() else client(signedViaTor)).newCall(request).execute().use { response ->
+                val small = envelope.encryptedPayloadBase64.length <= SMALL
+                val http = if (viaTor) AnonymousClient.viaTor(second = attempt > 1, small = small, keep = waits) else if (sealed) AnonymousClient.fresh(keep = waits) else client(signedViaTor)
+                http.newCall(request).execute().use { response ->
                     if (response.isSuccessful) {
+                        if (waits) {
+                            try { response.body.string() } catch (_: Exception) {} // Erst danach ist die Verbindung wieder frei.
+                            ArrivalWait.start(http, if (viaTor) Onion.API else baseUrl, envelope.messageId, envelope.arrival, !small, onArrived!!)
+                        }
                         return@withContext Result.success(true)
                     } else {
                         val errorBody = response.body.string()
